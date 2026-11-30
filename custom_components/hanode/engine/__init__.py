@@ -20,6 +20,7 @@ from .graph import (
     run_event,
     shared_from_flows,
     subgraph,
+    unseeded,
     validate,
 )
 from .simulate import simulate
@@ -50,5 +51,6 @@ __all__ = [
     "shared_from_flows",
     "simulate",
     "subgraph",
+    "unseeded",
     "validate",
 ]

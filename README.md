@@ -60,6 +60,10 @@ L'unité réglée sur l'entité s'affiche avec le résultat ; les durées sont d
 | `Suppr` | Supprimer la sélection |
 | `Tab` | Chercher un nœud |
 
+### Intégrale et historique
+
+À la création d'une intégrale, le cumul est reconstitué depuis le début de la période en cours (la journée si la remise à zéro est « Jamais ») à partir de l'historique de Home Assistant. L'option « Reprendre l'historique à la création » permet de partir de zéro.
+
 ### Tempo EDF
 
 Branchez sur « Couleur actuelle » l'entité de votre intégration ou de votre compteur qui donne la couleur **en cours** (celle qui change à 6 h) : « Bleu », « Blanc », « Rouge » ou un code Linky (`HPJB`, `HCJR`…). Saisissez les six prix de votre contrat : les prix et les heures creuses sont communs à toutes les cartes Tempo, de toutes les entités, et enregistrés dès la saisie (sans « Enregistrer »). Les sorties « Prix HC du jour » et « Prix HP du jour » donnent les deux tarifs de la couleur en cours.

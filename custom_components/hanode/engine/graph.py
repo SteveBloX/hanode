@@ -7,6 +7,7 @@ import re
 from typing import Any, Awaitable, Callable
 
 from .base import COMMANDABLE, NODES, PLATFORMS, EvalContext, NodeError, NodeRun
+from .nodes_time import period_start
 from .values import parse_literal
 
 MAX_NODES = 300
@@ -279,6 +280,17 @@ def subgraph(graph: dict, wanted: set[str]) -> dict:
         "nodes": [node for node_id, node in nodes.items() if node_id in needed],
         "edges": [e for e in edges if e["source"] in needed and e["target"] in needed],
     }
+
+def unseeded(graph: dict, state: dict, now) -> dict[str, Any]:
+    """Intégrales encore sans mémoire à reprendre de l'historique : {nœud: début}."""
+    found = {}
+    for node in graph.get("nodes") or []:
+        if node["type"] == "integral" and node["id"] not in state:
+            config = _config(node)
+            if config["history"]:
+                found[node["id"]] = period_start(config["reset"], now)
+    return found
+
 
 def result_of(graph: dict, outputs: dict[str, dict]) -> dict | None:
     """Valeur du nœud « Sortie », ou None si l'état n'est pas relié."""

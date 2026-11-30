@@ -382,3 +382,20 @@ def test_comment():
     engine.validate(graph, "sensor", strict=False)
     outputs, errors, _ = run(graph)
     assert not errors and "m" not in outputs
+
+
+def test_seed_integral():
+    graph = {"nodes": [n("c", "number_constant", value=100), n("i", "integral", reset="daily")],
+             "edges": [e("c", "i", "x", "value")]}
+    start = engine.unseeded(graph, {}, START)["i"]
+    assert (start.hour, start.day) == (0, START.day)
+    assert engine.unseeded(graph, {"i": {"total": 1}}, START) == {}
+
+    def make_context(now, get_state, state, current):
+        return engine.EvalContext(now=now, local_now=datetime.fromtimestamp(now, timezone.utc),
+                                  get_state=get_state, state=state)
+
+    memory = {}
+    end = start.timestamp() + 7200
+    asyncio.run(engine.simulate(graph, {}, start.timestamp(), end, [end], make_context, memory))
+    assert memory["i"]["total"] == pytest.approx(200)

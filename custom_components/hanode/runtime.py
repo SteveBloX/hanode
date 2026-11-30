@@ -93,7 +93,9 @@ class FlowRuntime:
         self.started.set()
         self._template_entities = set()
         self._subscribe(force=True)
+        starts = engine.unseeded(self.flow["graph"], self.node_state, dt_util.now())
         self.refresh()
+        self._seed(starts)
 
     @callback
     def stop(self) -> None:
@@ -115,6 +117,25 @@ class FlowRuntime:
         if self.entity is not None:
             self.entity.apply(flow)
             self._subscribe(force=True)
+            starts = engine.unseeded(flow["graph"], self.node_state, dt_util.now())
+            self.refresh()
+            self._seed(starts)
+
+    @callback
+    def _seed(self, starts: dict) -> None:
+        if not starts:
+            return
+        task = self.hass.async_create_task(self._async_seed(starts), eager_start=False)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _async_seed(self, starts: dict) -> None:
+        # Import tardif : ce module dépend lui-même de runtime.
+        from .seed import async_seed
+
+        seeded = await async_seed(self.hass, self.flow, starts)
+        if seeded:
+            self.node_state.update(seeded)
             self.refresh()
 
     @callback

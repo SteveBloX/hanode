@@ -36,11 +36,12 @@ async def simulate(
     end: float,
     frame_times: Iterable[float],
     make_context: MakeContext,
+    memory: dict | None = None,
 ) -> list[dict]:
     """Retourne une image (valeurs des nœuds et des entités) à chaque instant demandé.
 
     `history` donne, par entité, ses états triés par instant. Les nœuds à mémoire
-    repartent de zéro à `start`. Chaque image porte aussi, sous « ranges », la
+    repartent de zéro à `start` ; leur mémoire finale est laissée dans `memory`. Chaque image porte aussi, sous « ranges », la
     [moyenne, min, max] de chaque nombre depuis l'image précédente : les pics
     entre deux images restent visibles.
     """
@@ -55,7 +56,7 @@ async def simulate(
         index = bisect_right(times.get(entity_id, []), now)
         return history[entity_id][index - 1][1] if index else None
 
-    memory: dict = {}
+    memory = {} if memory is None else memory
     current: Any = None
     frames: list[dict] = []
     now = start

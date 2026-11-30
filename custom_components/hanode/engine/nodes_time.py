@@ -6,6 +6,8 @@ pas à un redémarrage (on n'accumule rien sur une période non observée).
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from .base import node, param, port
 from .values import tidy, to_bool, to_number
 
@@ -42,6 +44,20 @@ def _period_key(reset: str, now) -> str:
     return ""
 
 
+def period_start(reset: str, now):
+    """Début de la période en cours ; la journée quand il n'y a pas de remise à zéro."""
+    if reset == "hourly":
+        return now.replace(minute=0, second=0, microsecond=0)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if reset == "weekly":
+        return day - timedelta(days=day.weekday())
+    if reset == "monthly":
+        return day.replace(day=1)
+    if reset == "yearly":
+        return day.replace(month=1, day=1)
+    return day
+
+
 def _should_reset(ctx, run) -> bool:
     """Remise à zéro périodique ou sur front montant de l'entrée « reset »."""
     key = _period_key(run.config["reset"], ctx.local_now)
@@ -69,6 +85,8 @@ RESET_PARAM = param("reset", "Remise à zéro automatique", "select", "never", o
               ("right", "Rectangles à droite"),
           ]),
           RESET_PARAM,
+          param("history", "Reprendre l'historique à la création", "boolean", True,
+                help="Cumule depuis le début de la période (la journée si « Jamais »)"),
       ])
 def _integral(ctx, run):
     state = run.state
