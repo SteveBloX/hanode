@@ -1,14 +1,11 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
-import { CATEGORY_COLORS, cn } from "../lib";
+import { cn } from "../lib";
 import type { Info, NodeDef } from "../types";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, Dialog, Input, Tooltip } from "../ui";
+import { NodeIcon } from "./NodeIcon";
 
 export const DRAG_TYPE = "application/hanode-node";
-
-const Dot = ({ category }: { category: string }) => (
-  <span className="size-2 shrink-0 rounded-full" style={{ background: CATEGORY_COLORS[category] }} />
-);
 
 const matches = (def: NodeDef, query: string) =>
   `${def.label} ${def.description} ${def.type}`.toLowerCase().includes(query.toLowerCase());
@@ -51,9 +48,9 @@ export function Palette({
                       event.dataTransfer.effectAllowed = "copy";
                     }}
                     onClick={() => onAdd(def.type)}
-                    className="flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-accent"
+                    className="flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] hover:bg-accent"
                   >
-                    <Dot category={def.category} />
+                    <NodeIcon type={def.type} category={def.category} />
                     <span className="truncate">{def.label}</span>
                   </button>
                 </Tooltip>
@@ -103,7 +100,7 @@ export function NodeSearch({
                     keywords={[def.label, def.description, category.label]}
                     onSelect={() => onAdd(def.type)}
                   >
-                    <Dot category={def.category} />
+                    <NodeIcon type={def.type} category={def.category} />
                     <span className="shrink-0">{def.label}</span>
                     <span className="truncate text-xs text-muted-foreground">{def.description}</span>
                   </CommandItem>

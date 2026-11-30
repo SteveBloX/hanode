@@ -12,6 +12,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState } from "re
 import { CATEGORY_COLORS, cn, formatValue, TYPE_COLORS, useHass } from "../lib";
 import type { NodeDef, Param, Port, PortType, Preview } from "../types";
 import { Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
+import { NodeIcon } from "./NodeIcon";
 import { AttributePicker, EntitiesPicker, EntityPicker, ServicePicker } from "./pickers";
 
 export type HNode = Node<{ type: string; config: Record<string, any> }, "hanode">;
@@ -356,7 +357,7 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
       )}
     >
       <div className="group flex items-center gap-2 rounded-t-lg border-b px-3 py-2" style={{ background: `${color}14` }}>
-        <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />
+        <NodeIcon type={def.type} category={def.category} />
         <Tooltip label={def.description}>
           <span className="min-w-0 flex-1 truncate text-sm font-semibold">{def.label}</span>
         </Tooltip>
