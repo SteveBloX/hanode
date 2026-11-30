@@ -1,0 +1,206 @@
+"""Gestion des flux : stockage et cycle de vie des entités."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+import uuid
+
+import voluptuous as vol
+
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+
+from . import engine
+from .const import (
+    DOMAIN,
+    FLOWS_KEY,
+    SAVE_INTERVAL_MINUTES,
+    STATE_KEY,
+    STORAGE_VERSION,
+)
+from .runtime import FlowRuntime
+
+NODE_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): cv.string,
+        vol.Required("type"): cv.string,
+        vol.Required("position"): {vol.Required("x"): vol.Coerce(float), vol.Required("y"): vol.Coerce(float)},
+        vol.Optional("config", default=dict): dict,
+    }
+)
+
+EDGE_SCHEMA = vol.Schema(
+    {
+        vol.Required("id"): cv.string,
+        vol.Required("source"): cv.string,
+        vol.Required("sourceHandle"): cv.string,
+        vol.Required("target"): cv.string,
+        vol.Required("targetHandle"): cv.string,
+    }
+)
+
+OPTIONAL_TEXT = vol.Any(None, str)
+
+OPTIONS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("unit_of_measurement"): OPTIONAL_TEXT,
+        vol.Optional("device_class"): OPTIONAL_TEXT,
+        vol.Optional("state_class"): OPTIONAL_TEXT,
+        vol.Optional("icon"): OPTIONAL_TEXT,
+        vol.Optional("precision"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=10))),
+        vol.Optional("update_interval"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=1, max=3600))),
+        vol.Optional("min"): vol.Any(None, vol.Coerce(float)),
+        vol.Optional("max"): vol.Any(None, vol.Coerce(float)),
+        vol.Optional("step"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.001))),
+        vol.Optional("mode"): vol.Any(None, vol.In(["auto", "box", "slider"])),
+        vol.Optional("options"): [str],
+        vol.Optional("min_length"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=255))),
+        vol.Optional("max_length"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1, max=255))),
+    }
+)
+
+FLOW_SCHEMA = vol.Schema(
+    {
+        vol.Optional("id"): vol.Any(None, str),
+        vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=100)),
+        vol.Required("platform"): vol.In(engine.PLATFORMS),
+        vol.Optional("options", default=dict): OPTIONS_SCHEMA,
+        vol.Required("graph"): {
+            vol.Required("nodes"): [NODE_SCHEMA],
+            vol.Required("edges"): [EDGE_SCHEMA],
+        },
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+
+def check_options(platform: str, options: dict) -> None:
+    if platform == "select" and not [o for o in options.get("options") or [] if o.strip()]:
+        raise engine.GraphError("Ajoutez au moins une option à la liste")
+    if platform == "number":
+        low = options.get("min")
+        high = options.get("max")
+        if (0 if low is None else low) >= (100 if high is None else high):
+            raise engine.GraphError("Le minimum doit être inférieur au maximum")
+    if platform == "text":
+        if (options.get("min_length") or 0) > (options.get("max_length") or 255):
+            raise engine.GraphError("Longueurs minimale et maximale incohérentes")
+
+
+class FlowManager:
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self.hass = hass
+        self.entry_id = entry_id
+        self._flow_store: Store[dict] = Store(hass, STORAGE_VERSION, FLOWS_KEY)
+        self._state_store: Store[dict] = Store(hass, STORAGE_VERSION, STATE_KEY)
+        self.runtimes: dict[str, FlowRuntime] = {}
+        self._adders: dict[str, Callable] = {}
+        self._factories: dict[str, Callable] = {}
+        self._unsubs: list[Callable] = []
+
+    async def async_load(self) -> None:
+        flows = (await self._flow_store.async_load() or {}).get("flows", [])
+        memory = await self._state_store.async_load() or {}
+        for flow in flows:
+            self.runtimes[flow["id"]] = FlowRuntime(self.hass, flow, memory.get(flow["id"]))
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._periodic_save, timedelta(minutes=SAVE_INTERVAL_MINUTES)
+            )
+        )
+        self._unsubs.append(
+            self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._periodic_save)
+        )
+
+    async def async_unload(self) -> None:
+        await self.async_save_state()
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+
+    async def _periodic_save(self, _event: Any) -> None:
+        if any(runtime.dirty for runtime in self.runtimes.values()):
+            await self.async_save_state()
+
+    async def async_save_state(self) -> None:
+        data = {}
+        for flow_id, runtime in self.runtimes.items():
+            data[flow_id] = runtime.memory()
+            runtime.dirty = False
+        await self._state_store.async_save(data)
+
+    async def _async_save_flows(self) -> None:
+        await self._flow_store.async_save({"flows": [r.flow for r in self.runtimes.values()]})
+
+    @callback
+    def register_platform(self, platform: str, factory: Callable, async_add_entities: Callable) -> None:
+        self._factories[platform] = factory
+        self._adders[platform] = async_add_entities
+        async_add_entities(
+            [factory(r) for r in self.runtimes.values() if r.flow["platform"] == platform]
+        )
+
+    def entity_id(self, flow: dict) -> str | None:
+        return er.async_get(self.hass).async_get_entity_id(
+            flow["platform"], DOMAIN, f"{DOMAIN}_{flow['id']}"
+        )
+
+    def describe(self, flow_id: str) -> dict:
+        runtime = self.runtimes[flow_id]
+        entity_id = self.entity_id(runtime.flow)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        return {
+            **runtime.flow,
+            "entity_id": entity_id,
+            "state": state.state if state else None,
+            "action_error": runtime.action_error,
+        }
+
+    async def async_save_flow(self, data: dict) -> dict:
+        flow = FLOW_SCHEMA(data)
+        engine.validate(flow["graph"], flow["platform"])
+        check_options(flow["platform"], flow["options"])
+
+        flow_id = flow.get("id")
+        runtime = self.runtimes.get(flow_id) if flow_id else None
+        if runtime is None:
+            flow["id"] = uuid.uuid4().hex
+            runtime = FlowRuntime(self.hass, flow, None)
+            self.runtimes[flow["id"]] = runtime
+            await self._async_save_flows()
+            self._adders[flow["platform"]]([self._factories[flow["platform"]](runtime)])
+            # Attend l'enregistrement de l'entité pour renvoyer son identifiant.
+            try:
+                await asyncio.wait_for(runtime.started.wait(), 5)
+            except TimeoutError:
+                pass
+        else:
+            if runtime.flow["platform"] != flow["platform"]:
+                raise engine.GraphError("Le type d'une entité existante ne peut pas changer")
+            runtime.update(flow)
+            await self._async_save_flows()
+            if entity_id := self.entity_id(flow):
+                er.async_get(self.hass).async_update_entity(entity_id, original_name=flow["name"])
+        return self.describe(flow["id"])
+
+    async def async_delete_flow(self, flow_id: str) -> None:
+        runtime = self.runtimes.get(flow_id)
+        if runtime is None:
+            return
+        entity_id = self.entity_id(runtime.flow)
+        entity = runtime.entity
+        runtime.stop()
+        if entity_id:
+            er.async_get(self.hass).async_remove(entity_id)
+        elif entity is not None:
+            await entity.async_remove(force_remove=True)
+        del self.runtimes[flow_id]
+        await self._async_save_flows()
+        await self.async_save_state()

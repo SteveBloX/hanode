@@ -1,0 +1,15 @@
+{
+  "title": "HANode",
+  "config": {
+    "step": {
+      "user": {
+        "title": "HANode",
+        "description": "Ajoute le panneau HANode à la barre latérale pour créer des entités avec un éditeur à nœuds."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "HANode est déjà installé.",
+      "already_configured": "HANode est déjà installé."
+    }
+  }
+}

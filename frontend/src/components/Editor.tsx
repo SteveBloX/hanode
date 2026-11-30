@@ -1,0 +1,506 @@
+import {
+  addEdge,
+  Background,
+  BackgroundVariant,
+  type Connection,
+  Controls,
+  type Edge,
+  type FinalConnectionState,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
+} from "@xyflow/react";
+import {
+  Download,
+  Menu,
+  MoreVertical,
+  PanelLeft,
+  Plus,
+  Redo2,
+  RotateCcw,
+  Save,
+  Settings2,
+  Trash2,
+  Undo2,
+  Upload,
+  Copy,
+} from "lucide-react";
+import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { callWS, CATEGORY_COLORS, cn, downloadJson, errorText, PLATFORMS, shortState, TYPE_COLORS, uid, useHass } from "../lib";
+import type { Flow, Graph, GraphNode, Info, NodeDef, PortType, Preview } from "../types";
+import { Badge, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Tooltip } from "../ui";
+import { defaultConfig, EditorContext, FlowNode, type HNode } from "./FlowNode";
+import { DRAG_TYPE, NodeSearch, Palette } from "./Palette";
+import { Settings } from "./Settings";
+
+const nodeTypes = { hanode: FlowNode };
+
+const toRfNodes = (graph: Graph): HNode[] =>
+  graph.nodes.map((node) => ({
+    id: node.id,
+    type: "hanode",
+    position: node.position,
+    data: { type: node.type, config: node.config },
+  }));
+
+const toGraph = (nodes: HNode[], edges: Edge[]): Graph => ({
+  nodes: nodes.map((node) => ({
+    id: node.id,
+    type: node.data.type,
+    position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
+    config: node.data.config,
+  })),
+  edges: edges.map((edge) => ({
+    id: edge.id,
+    source: edge.source,
+    sourceHandle: edge.sourceHandle!,
+    target: edge.target,
+    targetHandle: edge.targetHandle!,
+  })),
+});
+
+export const snapshot = (flow: Pick<Flow, "name" | "options" | "graph">) =>
+  JSON.stringify([flow.name, flow.options, flow.graph]);
+
+// Presse-papiers partagé entre les entités.
+let clipboard: Graph | null = null;
+
+function sourceType(defs: Record<string, NodeDef>, nodes: HNode[], nodeId: string, handle: string): PortType {
+  const node = nodes.find((n) => n.id === nodeId);
+  return defs[node?.data.type ?? ""]?.outputs.find((o) => o.id === handle)?.type ?? "any";
+}
+
+export interface EditorProps {
+  info: Info;
+  /** Brouillon en cours (survit au changement d'entité). */
+  flow: Flow;
+  dirty: boolean;
+  saving: boolean;
+  onChange: (flow: Flow) => void;
+  onSave: () => void;
+  onDelete: () => void;
+  onDuplicate: () => void;
+  onImport: (data: unknown) => void;
+  onReset: () => void;
+  onToggleList: () => void;
+  narrow: boolean;
+  onMenu: () => void;
+}
+
+function EditorInner(props: EditorProps) {
+  const { info, flow, dirty, saving, onChange, onSave, narrow } = props;
+  const defs = useMemo(() => Object.fromEntries(info.catalog.nodes.map((d) => [d.type, d])), [info]);
+  const available = useMemo(
+    () => info.catalog.nodes.filter((d) => !d.platforms || d.platforms.includes(flow.platform)),
+    [info, flow.platform],
+  );
+
+  const [nodes, setNodes, onNodesChange] = useNodesState<HNode>(toRfNodes(flow.graph));
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(flow.graph.edges);
+  const { screenToFlowPosition } = useReactFlow<HNode>();
+  const wrapper = useRef<HTMLDivElement>(null);
+  const [settings, setSettings] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const [search, setSearch] = useState<null | { position?: { x: number; y: number }; from?: { node: string; handle: string; side: "source" | "target" } }>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const graph = useMemo(() => toGraph(nodes, edges), [nodes, edges]);
+  const graphKey = JSON.stringify(graph);
+
+  useEffect(() => {
+    if (graphKey !== JSON.stringify(flow.graph)) onChange({ ...flow, graph });
+  }, [graphKey]);
+
+  // --- Aperçu en direct ------------------------------------------------------
+  const latest = useRef(flow);
+  latest.current = { ...flow, graph };
+
+  const refreshPreview = useCallback(async () => {
+    const { id, platform, options, graph } = latest.current;
+    try {
+      setPreview(await callWS<Preview>({ type: "hanode/preview", flow: { id: id ?? null, platform, options, graph } }));
+      setPreviewError(null);
+    } catch (error) {
+      setPreview(null);
+      setPreviewError(errorText(error));
+    }
+  }, []);
+
+  // La position des nœuds ne change pas le résultat.
+  const logicKey = JSON.stringify([graph.nodes.map((n) => [n.id, n.type, n.config]), graph.edges, flow.options]);
+  useEffect(() => {
+    const timer = setTimeout(refreshPreview, 200);
+    return () => clearTimeout(timer);
+  }, [logicKey]);
+
+  useEffect(() => {
+    const timer = setInterval(() => document.visibilityState === "visible" && refreshPreview(), 2000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // --- Historique ------------------------------------------------------------
+  const history = useRef<{ past: string[]; future: string[]; current: string }>({ past: [], future: [], current: graphKey });
+  const [, setHistoryVersion] = useState(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const h = history.current;
+      if (h.current === graphKey) return;
+      h.past = [...h.past.slice(-99), h.current];
+      h.future = [];
+      h.current = graphKey;
+      setHistoryVersion((v) => v + 1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [graphKey]);
+
+  const travel = useCallback((direction: "undo" | "redo") => {
+    const h = history.current;
+    const from = direction === "undo" ? h.past : h.future;
+    const next = from.pop();
+    if (next === undefined) return;
+    (direction === "undo" ? h.future : h.past).push(h.current);
+    h.current = next;
+    const restored: Graph = JSON.parse(next);
+    setNodes(toRfNodes(restored));
+    setEdges(restored.edges);
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  // --- Ajout, copie, liens ---------------------------------------------------
+  const center = () => {
+    const box = wrapper.current!.getBoundingClientRect();
+    return screenToFlowPosition({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  };
+
+  const addNode = (type: string, position?: { x: number; y: number }, from?: NonNullable<typeof search>["from"]) => {
+    const def = defs[type];
+    if (type === "output" && nodes.some((n) => n.data.type === "output")) return;
+    const base = position ?? center();
+    const offset = position ? 0 : (nodes.length % 6) * 24;
+    const node: HNode = {
+      id: uid(),
+      type: "hanode",
+      position: { x: base.x - (position ? 0 : 128) + offset, y: base.y - (position ? 20 : 80) + offset },
+      data: { type, config: defaultConfig(def) },
+      selected: true,
+    };
+    setNodes((current) => [...current.map((n) => ({ ...n, selected: false })), node]);
+    if (!from) return;
+    // Relie automatiquement le premier port compatible.
+    const other = nodes.find((n) => n.id === from.node);
+    const exec = from.handle === "exec" || defs[other?.data.type ?? ""]?.outputs.find((o) => o.id === from.handle)?.kind === "exec";
+    const mine =
+      from.side === "source"
+        ? (def.inputs.find((i) => (i.kind === "exec") === exec)?.id ?? (!exec && def.variadic ? "in0" : undefined))
+        : def.outputs.find((o) => (o.kind === "exec") === exec)?.id;
+    if (!mine) return;
+    connect(
+      from.side === "source"
+        ? { source: from.node, sourceHandle: from.handle, target: node.id, targetHandle: mine }
+        : { source: node.id, sourceHandle: mine, target: from.node, targetHandle: from.handle },
+      exec,
+    );
+  };
+
+  const isExec = (nodeId: string, handle: string) =>
+    defs[nodes.find((n) => n.id === nodeId)?.data.type ?? ""]?.outputs.find((o) => o.id === handle)?.kind === "exec";
+
+  const connect = (connection: Connection, exec = isExec(connection.source, connection.sourceHandle!)) =>
+    setEdges((current) =>
+      addEdge(
+        { ...connection, id: uid() },
+        // Une entrée de valeur n'accepte qu'un lien : le nouveau remplace l'ancien.
+        exec ? current : current.filter((e) => !(e.target === connection.target && e.targetHandle === connection.targetHandle)),
+      ),
+    );
+
+  const isValidConnection = (connection: Connection | Edge) => {
+    const { source, target, sourceHandle, targetHandle } = connection;
+    if (!source || !target || !sourceHandle || !targetHandle || source === target) return false;
+    const targetDef = defs[nodes.find((n) => n.id === target)?.data.type ?? ""];
+    const execIn = targetDef?.inputs.find((i) => i.id === targetHandle)?.kind === "exec";
+    if (!!isExec(source, sourceHandle) !== execIn) return false;
+    // Pas de boucle : la cible ne doit pas déjà mener à la source.
+    const stack = [target];
+    const seen = new Set<string>();
+    while (stack.length) {
+      const current = stack.pop()!;
+      if (current === source) return false;
+      if (seen.has(current)) continue;
+      seen.add(current);
+      edges.filter((e) => e.source === current).forEach((e) => stack.push(e.target));
+    }
+    return true;
+  };
+
+  const onConnectEnd = (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+    if (state.isValid || state.toNode || !state.fromNode || !state.fromHandle) return;
+    const point = "changedTouches" in event ? event.changedTouches[0] : event;
+    setSearch({
+      position: screenToFlowPosition({ x: point.clientX, y: point.clientY }),
+      from: { node: state.fromNode.id, handle: state.fromHandle.id!, side: state.fromHandle.type },
+    });
+  };
+
+  const copy = (ids: string[]) => {
+    const picked = graph.nodes.filter((n) => ids.includes(n.id) && n.type !== "output");
+    const keep = new Set(picked.map((n) => n.id));
+    return structuredClone({ nodes: picked, edges: graph.edges.filter((e) => keep.has(e.source) && keep.has(e.target)) });
+  };
+
+  const paste = (source: Graph) => {
+    const allowed = source.nodes.filter((n) => available.some((d) => d.type === n.type));
+    const ids = new Map<string, string>(allowed.map((n) => [n.id, uid()]));
+    const added: GraphNode[] = allowed.map((n) => ({
+      ...structuredClone(n),
+      id: ids.get(n.id)!,
+      position: { x: n.position.x + 32, y: n.position.y + 32 },
+    }));
+    setNodes((current) => [
+      ...current.map((n) => ({ ...n, selected: false })),
+      ...toRfNodes({ nodes: added, edges: [] }).map((n) => ({ ...n, selected: true })),
+    ]);
+    setEdges((current) => [
+      ...current,
+      ...source.edges
+        .filter((e) => ids.has(e.source) && ids.has(e.target))
+        .map((e) => ({ ...e, id: uid(), source: ids.get(e.source)!, target: ids.get(e.target)! })),
+    ]);
+  };
+
+  const selectedIds = () => nodes.filter((n) => n.selected).map((n) => n.id);
+
+  const keys = useRef<(event: KeyboardEvent) => void>(() => {});
+  keys.current = (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && key === "s") {
+      event.preventDefault();
+      if (dirty) onSave();
+      return;
+    }
+    const element = event.target as HTMLElement;
+    if (element.closest("input, textarea, select, [role=dialog], [role=menu], [role=listbox]")) return;
+    if (mod && key === "z") travel(event.shiftKey ? "redo" : "undo");
+    else if (mod && key === "y") travel("redo");
+    else if (mod && key === "c") clipboard = copy(selectedIds());
+    else if (mod && key === "v" && clipboard) paste(clipboard);
+    else if (mod && key === "d") paste(copy(selectedIds()));
+    else if (event.key === "Tab" && element === document.body) setSearch({});
+    else return;
+    event.preventDefault();
+  };
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => keys.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  const onDrop = (event: DragEvent) => {
+    const type = event.dataTransfer.getData(DRAG_TYPE);
+    if (!type) return;
+    event.preventDefault();
+    addNode(type, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  };
+
+  const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
+  const context = useMemo(() => ({ defs, preview, duplicate }), [defs, preview, duplicate]);
+
+  const styledEdges = useMemo(
+    () =>
+      edges.map((edge) => {
+        const type = sourceType(defs, nodes, edge.source, edge.sourceHandle!);
+        return { ...edge, animated: type === "exec", style: { stroke: TYPE_COLORS[type] } };
+      }),
+    [edges, defs, nodes.map((n) => n.id).join()],
+  );
+
+  const dark = useHass((hass) => !!hass.themes?.darkMode);
+  const state = useHass((hass) => (flow.entity_id ? hass.states[flow.entity_id] : undefined));
+  const PlatformIcon = PLATFORMS[flow.platform].icon;
+  const file = useRef<HTMLInputElement>(null);
+  const [confirm, setConfirm] = useState<null | "delete" | "reset">(null);
+  const problem = previewError ?? preview?.action_error;
+
+  return (
+    <EditorContext.Provider value={context}>
+      <div className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b px-2 sm:px-3">
+          {narrow && (
+            <Button variant="ghost" size="icon" onClick={props.onMenu} title="Menu Home Assistant">
+              <Menu />
+            </Button>
+          )}
+          <Button variant="ghost" size="icon" onClick={props.onToggleList} title="Liste des entités">
+            <PanelLeft />
+          </Button>
+          <PlatformIcon className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
+          <Input
+            className="h-8 w-32 min-w-0 shrink border-transparent px-2 text-base font-semibold shadow-none hover:border-input sm:w-64"
+            value={flow.name}
+            onChange={(event) => onChange({ ...flow, name: event.target.value })}
+          />
+          <div className="hidden min-w-0 items-center gap-2 lg:flex">
+            {flow.entity_id ? (
+              <>
+                <Badge className="truncate font-mono">{flow.entity_id}</Badge>
+                <span className="truncate text-sm text-muted-foreground">
+                  {state ? shortState(state.state, state.attributes.unit_of_measurement) : "désactivée"}
+                </span>
+              </>
+            ) : (
+              <Badge>brouillon</Badge>
+            )}
+          </div>
+          <div className="ml-auto flex items-center gap-1">
+            <Tooltip label="Annuler (Ctrl+Z)">
+              <Button variant="ghost" size="icon" className="hidden sm:inline-flex" disabled={!history.current.past.length} onClick={() => travel("undo")}>
+                <Undo2 />
+              </Button>
+            </Tooltip>
+            <Tooltip label="Rétablir (Ctrl+Y)">
+              <Button variant="ghost" size="icon" className="hidden sm:inline-flex" disabled={!history.current.future.length} onClick={() => travel("redo")}>
+                <Redo2 />
+              </Button>
+            </Tooltip>
+            <Button variant="outline" size="sm" onClick={() => setSettings(true)}>
+              <Settings2 />
+              <span className="hidden md:inline">Réglages</span>
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon">
+                  <MoreVertical />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onSelect={props.onDuplicate}>
+                  <Copy /> Dupliquer l'entité
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => downloadJson(flow.name, { name: flow.name, platform: flow.platform, options: flow.options, graph })}>
+                  <Download /> Exporter en JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => file.current?.click()}>
+                  <Upload /> Importer un JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!flow.id} onSelect={() => setConfirm("reset")}>
+                  <RotateCcw /> Vider la mémoire
+                </DropdownMenuItem>
+                <DropdownMenuItem className="text-destructive" onSelect={() => setConfirm("delete")}>
+                  <Trash2 /> Supprimer
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button size="sm" disabled={!dirty || saving} onClick={onSave} title="Ctrl+S">
+              <Save />
+              <span className="hidden sm:inline">{saving ? "Enregistrement…" : flow.id ? "Enregistrer" : "Créer"}</span>
+            </Button>
+          </div>
+          <input
+            ref={file}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={async (event) => {
+              const picked = event.target.files?.[0];
+              event.target.value = "";
+              if (picked) props.onImport(await picked.text());
+            }}
+          />
+        </header>
+
+        <div className="flex min-h-0 flex-1">
+          <Palette info={info} nodes={available} onAdd={(type) => addNode(type)} className={cn("hidden md:flex", palette && "flex")} />
+          <div ref={wrapper} className="relative min-w-0 flex-1" onDrop={onDrop} onDragOver={(event) => event.preventDefault()}>
+            <ReactFlow
+              nodes={nodes}
+              edges={styledEdges}
+              nodeTypes={nodeTypes}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={(connection) => connect(connection)}
+              onConnectEnd={onConnectEnd}
+              isValidConnection={isValidConnection}
+              fitView
+              fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
+              deleteKeyCode={["Backspace", "Delete"]}
+              colorMode={dark ? "dark" : "light"}
+              minZoom={0.2}
+              maxZoom={1.75}
+            >
+              <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} color="hsl(var(--dot))" />
+              <Controls showInteractive={false} />
+              {!narrow && (
+                <MiniMap pannable zoomable nodeColor={(node) => CATEGORY_COLORS[defs[(node as HNode).data.type]?.category] ?? "#888"} />
+              )}
+            </ReactFlow>
+            <div className="absolute left-3 top-3 flex gap-2">
+              <Button variant="outline" size="sm" onClick={() => setSearch({})}>
+                <Plus /> Nœud
+              </Button>
+              <Button variant="outline" size="sm" className="md:hidden" onClick={() => setPalette((v) => !v)}>
+                Palette
+              </Button>
+            </div>
+            {problem && (
+              <div className="absolute bottom-3 left-1/2 max-w-[80%] -translate-x-1/2 rounded-md border border-destructive bg-card px-3 py-2 text-xs text-destructive shadow-md">
+                {problem}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <NodeSearch
+        open={search !== null}
+        onClose={() => setSearch(null)}
+        info={info}
+        nodes={available}
+        onAdd={(type) => {
+          addNode(type, search?.position, search?.from);
+          setSearch(null);
+        }}
+      />
+      <Settings open={settings} onClose={() => setSettings(false)} flow={flow} info={info} onChange={(patch) => onChange({ ...flow, graph, ...patch })} />
+      <Dialog
+        open={confirm !== null}
+        onOpenChange={(open) => !open && setConfirm(null)}
+        title={confirm === "delete" ? `Supprimer « ${flow.name} » ?` : "Vider la mémoire ?"}
+        description={
+          confirm === "delete"
+            ? "L'entité et son graphe seront définitivement supprimés."
+            : "Intégrales, compteurs et valeurs mémorisées repartiront de zéro."
+        }
+      >
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={() => setConfirm(null)}>
+            Annuler
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              (confirm === "delete" ? props.onDelete : props.onReset)();
+              setConfirm(null);
+            }}
+          >
+            {confirm === "delete" ? "Supprimer" : "Vider"}
+          </Button>
+        </div>
+      </Dialog>
+    </EditorContext.Provider>
+  );
+}
+
+export function Editor(props: EditorProps) {
+  return (
+    <ReactFlowProvider>
+      <EditorInner {...props} />
+    </ReactFlowProvider>
+  );
+}

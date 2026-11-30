@@ -1,0 +1,81 @@
+# HANode
+
+Créez des entités Home Assistant avec un **éditeur visuel à nœuds** : comme les entités « template » des assistants (helpers), mais sans écrire de template.
+
+![Éditeur HANode](docs/editeur.jpg)
+
+## Fonctionnalités
+
+- **Un graphe par entité** : chaque entité créée a son propre canevas.
+- **7 types d'entités** : capteur, capteur binaire, nombre, interrupteur, bouton, liste déroulante, texte.
+- **Autocomplétion** des entités, attributs et actions (services).
+- **Aperçu en direct** : la valeur de chaque nœud s'affiche pendant l'édition.
+- **Interface** dans le style shadcn/ui, thème clair/sombre suivant Home Assistant, utilisable sur mobile.
+- Annuler/rétablir, copier/coller entre entités, duplication, import/export JSON.
+
+### Nœuds disponibles
+
+| Catégorie | Nœuds |
+| --- | --- |
+| Entrées | Entité, plusieurs entités, infos d'entité, constantes, date et heure, valeur actuelle |
+| Maths | Addition, soustraction, multiplication, division, modulo, puissance, pourcentage, fonctions (abs, racine, log, trigonométrie…), arrondi, bornes, changement d'échelle |
+| Agrégation | Somme, moyenne, médiane, minimum, maximum, étendue, écart type, comptages |
+| Temps et signal | **Intégrale**, **dérivée**, fenêtre glissante, lissage, dernière variation, compteur, durée d'activité, retards, hystérésis, mémoire, échantillonnage |
+| Logique | Comparaisons, entre deux bornes, ET, OU, OU exclusif, NON, si/alors/sinon, correspondance, valeur de secours |
+| Texte | Conversions, composition de texte, transformations, recherche, expression Jinja |
+| Déclencheurs et actions | Allumage, extinction, appui, choix d'une valeur → appel d'action, condition, attente |
+
+## Installation avec HACS
+
+[![Ouvrir dans HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=SteveBloX&repository=hanode&category=integration)
+
+1. HACS → menu ⋮ → **Dépôts personnalisés**.
+2. Ajoutez `https://github.com/SteveBloX/hanode`, catégorie **Intégration**.
+3. Téléchargez **HANode**, puis redémarrez Home Assistant.
+4. **Paramètres → Appareils et services → Ajouter une intégration → HANode**.
+5. Ouvrez **HANode** dans la barre latérale (réservée aux administrateurs).
+
+Version minimale : Home Assistant 2025.1.
+
+## Utilisation
+
+1. **+ Entité** : donnez un nom et choisissez un type.
+2. Ajoutez des nœuds depuis la palette (clic ou glisser-déposer), avec la touche `Tab`, ou en lâchant un lien dans le vide.
+3. Reliez-les, puis **Créer**. L'entité apparaît immédiatement dans Home Assistant.
+
+| Raccourci | Action |
+| --- | --- |
+| `Ctrl+S` | Enregistrer |
+| `Ctrl+Z` / `Ctrl+Y` | Annuler / rétablir |
+| `Ctrl+C` / `Ctrl+V` / `Ctrl+D` | Copier / coller / dupliquer des nœuds |
+| `Suppr` | Supprimer la sélection |
+| `Tab` | Chercher un nœud |
+
+### Bon à savoir
+
+- **Sortie de l'entité** : l'entrée « État » est la valeur publiée ; vous pouvez ajouter des attributs.
+- **Entités commandables** : si « État » n'est pas relié, l'entité retient ce qu'on lui demande. S'il est relié, elle suit le calcul.
+- **Valeurs indisponibles** : elles se propagent (une addition avec une entrée absente est « inconnue »). Utilisez « Valeur de secours » ou « Ignorer les indisponibles ».
+- **Intégrale et compteurs** survivent aux redémarrages ; la période d'arrêt n'est pas intégrée. La mémoire est sauvegardée toutes les 5 minutes et à l'arrêt.
+- **Boucles** : un graphe ne peut pas se reboucler sur lui-même ; passez par « Valeur actuelle ». Les boucles entre entités sont automatiquement ralenties.
+- Les graphes sont stockés dans `.storage/hanode.flows` (inclus dans les sauvegardes Home Assistant) et conservés si vous retirez l'intégration.
+
+## Développement
+
+```powershell
+# Tests du moteur (Python seul)
+python -m pytest -q tests
+
+# Interface
+cd frontend
+npm ci
+npm run build
+```
+
+Le fichier construit `custom_components/hanode/frontend/hanode-panel.js` est versionné : HACS l'installe tel quel.
+
+Un nouveau nœud se déclare uniquement en Python (`custom_components/hanode/engine/`) : l'éditeur lit le catalogue et l'affiche automatiquement.
+
+## Licence
+
+MIT

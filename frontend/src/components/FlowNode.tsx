@@ -1,0 +1,437 @@
+import {
+  Handle,
+  type Node,
+  type NodeProps,
+  Position,
+  useReactFlow,
+  useStore,
+  useUpdateNodeInternals,
+} from "@xyflow/react";
+import { AlertTriangle, Copy, Plus, X } from "lucide-react";
+import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { CATEGORY_COLORS, cn, formatValue, TYPE_COLORS, useHass } from "../lib";
+import type { NodeDef, Param, Port, PortType, Preview } from "../types";
+import { Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
+import { AttributePicker, EntitiesPicker, EntityPicker, ServicePicker } from "./pickers";
+
+export type HNode = Node<{ type: string; config: Record<string, any> }, "hanode">;
+
+export const EditorContext = createContext<{
+  defs: Record<string, NodeDef>;
+  preview: Preview | null;
+  duplicate: (id: string) => void;
+}>({ defs: {}, preview: null, duplicate: () => {} });
+
+export const defaultConfig = (def: NodeDef): Record<string, any> => ({
+  ...Object.fromEntries(def.params.map((p) => [p.id, structuredClone(p.default)])),
+  ...Object.fromEntries(def.inputs.filter((i) => i.default !== null).map((i) => [i.id, i.default])),
+});
+
+function PortHandle({ id, type, side }: { id: string; type: PortType; side: "in" | "out" }) {
+  return (
+    <Handle
+      id={id}
+      type={side === "in" ? "target" : "source"}
+      position={side === "in" ? Position.Left : Position.Right}
+      className={cn(type === "exec" && "exec")}
+      style={{ background: TYPE_COLORS[type] }}
+    />
+  );
+}
+
+const compactInput = "nodrag h-7 px-2 text-xs";
+
+function InputRow({
+  port,
+  connected,
+  value,
+  onChange,
+  label,
+}: {
+  port: Pick<Port, "id" | "type" | "default" | "optional">;
+  connected: boolean;
+  value: any;
+  onChange?: (value: any) => void;
+  label: string;
+}) {
+  const editable = !connected && port.default !== null && port.default !== undefined && onChange;
+  return (
+    <div className="relative flex min-h-7 items-center gap-2 px-3">
+      <PortHandle id={port.id} type={port.type} side="in" />
+      <span className={cn("shrink-0 text-xs", port.optional && "text-muted-foreground")}>{label}</span>
+      {editable &&
+        (port.type === "number" ? (
+          <NumberInput className={cn(compactInput, "ml-auto w-24 text-right")} value={value} onChange={onChange} />
+        ) : (
+          <Input
+            className={cn(compactInput, "ml-auto w-28")}
+            value={value ?? ""}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        ))}
+    </div>
+  );
+}
+
+function OutputRow({ port, value, hasPreview }: { port: Port; value: unknown; hasPreview: boolean }) {
+  return (
+    <div className="relative flex min-h-7 items-center justify-end gap-2 px-3">
+      {port.kind === "value" && hasPreview && (
+        <span
+          className={cn(
+            "mr-auto max-w-40 truncate rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px]",
+            (value === null || value === undefined) && "italic text-muted-foreground",
+          )}
+          title={formatValue(value)}
+        >
+          {formatValue(value)}
+        </span>
+      )}
+      <span className="text-xs">{port.label}</span>
+      <PortHandle id={port.id} type={port.type} side="out" />
+    </div>
+  );
+}
+
+interface ParamProps {
+  nodeId: string;
+  param: Param;
+  config: Record<string, any>;
+  set: (key: string, value: any) => void;
+  connected: Set<string>;
+}
+
+/** Retire ou renomme les liens quand une entrée dynamique change. */
+function useEdgeHandles(nodeId: string) {
+  const { setEdges } = useReactFlow();
+  return (from: string, to: string | null) =>
+    setEdges((edges) =>
+      edges.flatMap((edge) => {
+        if (edge.target !== nodeId || edge.targetHandle !== from) return [edge];
+        return to ? [{ ...edge, targetHandle: to }] : [];
+      }),
+    );
+}
+
+function NameInput({ value, onCommit }: { value: string; onCommit: (value: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <Input
+      className={compactInput}
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => onCommit(draft.trim())}
+      onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+    />
+  );
+}
+
+function AttributePorts({ nodeId, config, set, connected }: ParamProps) {
+  const names: string[] = config.attributes ?? [];
+  const move = useEdgeHandles(nodeId);
+  return (
+    <div className="-mx-3 flex flex-col gap-1">
+      {names.map((name, index) => (
+        <div key={`${index}-${name}`} className="relative flex items-center gap-1 px-3">
+          <PortHandle id={`attr:${name}`} type="any" side="in" />
+          <NameInput
+            value={name}
+            onCommit={(next) => {
+              if (!next || next === name || names.includes(next)) return;
+              move(`attr:${name}`, `attr:${next}`);
+              set("attributes", names.map((n, i) => (i === index ? next : n)));
+            }}
+          />
+          {connected.has(`attr:${name}`) && <span className="size-1.5 shrink-0 rounded-full bg-primary" />}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="nodrag"
+            onClick={() => {
+              move(`attr:${name}`, null);
+              set("attributes", names.filter((_, i) => i !== index));
+            }}
+          >
+            <X />
+          </Button>
+        </div>
+      ))}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="nodrag mx-3 justify-start text-muted-foreground"
+        onClick={() => {
+          let index = names.length + 1;
+          while (names.includes(`attribut_${index}`)) index += 1;
+          set("attributes", [...names, `attribut_${index}`]);
+        }}
+      >
+        <Plus /> Ajouter un attribut
+      </Button>
+    </div>
+  );
+}
+
+function Mapping({ config, set, param }: ParamProps) {
+  const rows: { key: string; value: string }[] = config[param.id] ?? [];
+  const update = (index: number, patch: Partial<{ key: string; value: string }>) =>
+    set(param.id, rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  return (
+    <div className="flex flex-col gap-1">
+      {rows.map((row, index) => (
+        <div key={index} className="flex items-center gap-1">
+          <Input className={compactInput} placeholder="Si égal à" value={row.key} onChange={(e) => update(index, { key: e.target.value })} />
+          <span className="text-muted-foreground">→</span>
+          <Input className={compactInput} placeholder="Alors" value={row.value} onChange={(e) => update(index, { value: e.target.value })} />
+          <Button variant="ghost" size="icon-sm" className="nodrag" onClick={() => set(param.id, rows.filter((_, i) => i !== index))}>
+            <X />
+          </Button>
+        </div>
+      ))}
+      <Button variant="ghost" size="sm" className="nodrag justify-start text-muted-foreground" onClick={() => set(param.id, [...rows, { key: "", value: "" }])}>
+        <Plus /> Ajouter un cas
+      </Button>
+    </div>
+  );
+}
+
+function ServiceData({ nodeId, config, set, connected }: ParamProps) {
+  const rows: { key: string; value: string }[] = config.data ?? [];
+  const service: string = config.service ?? "";
+  const fields = useHass((hass) => {
+    const [domain, name] = service.split(".");
+    return hass.services[domain]?.[name]?.fields;
+  });
+  const move = useEdgeHandles(nodeId);
+  const listId = `fields-${nodeId}`;
+  const update = (index: number, patch: Partial<{ key: string; value: string }>) =>
+    set("data", rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  return (
+    <div className="-mx-3 flex flex-col gap-1">
+      <datalist id={listId}>
+        {Object.keys(fields ?? {}).map((key) => (
+          <option key={key} value={key} />
+        ))}
+      </datalist>
+      {rows.map((row, index) => (
+        <div key={index} className="relative flex items-center gap-1 px-3">
+          {row.key && <PortHandle id={`data:${row.key}`} type="any" side="in" />}
+          <Input
+            className={compactInput}
+            list={listId}
+            placeholder="champ"
+            value={row.key}
+            onChange={(event) => {
+              const key = event.target.value;
+              if (row.key) move(`data:${row.key}`, key ? `data:${key}` : null);
+              update(index, { key });
+            }}
+          />
+          {connected.has(`data:${row.key}`) ? (
+            <span className="w-full text-xs italic text-muted-foreground">branché</span>
+          ) : (
+            <Input className={compactInput} placeholder="valeur" value={row.value} onChange={(e) => update(index, { value: e.target.value })} />
+          )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="nodrag"
+            onClick={() => {
+              move(`data:${row.key}`, null);
+              set("data", rows.filter((_, i) => i !== index));
+            }}
+          >
+            <X />
+          </Button>
+        </div>
+      ))}
+      <Button variant="ghost" size="sm" className="nodrag mx-3 justify-start text-muted-foreground" onClick={() => set("data", [...rows, { key: "", value: "" }])}>
+        <Plus /> Ajouter une donnée
+      </Button>
+    </div>
+  );
+}
+
+function ParamControl(props: ParamProps) {
+  const { param, config, set } = props;
+  const value = config[param.id];
+  const change = (next: any) => set(param.id, next);
+  switch (param.kind) {
+    case "entity":
+      return (
+        <EntityPicker
+          value={value ?? ""}
+          onChange={(next) => {
+            change(next);
+            if ("attribute" in config) set("attribute", "");
+          }}
+        />
+      );
+    case "entities":
+      return <EntitiesPicker value={value ?? []} onChange={change} />;
+    case "attribute":
+      return <AttributePicker entityId={config.entity_id} value={value ?? ""} onChange={change} />;
+    case "service":
+      return <ServicePicker value={value ?? ""} onChange={change} />;
+    case "select":
+      return <Select className="nodrag h-8 text-xs" value={value} onChange={change} options={param.options ?? []} />;
+    case "number":
+      return <NumberInput className={compactInput} value={value} onChange={change} />;
+    case "boolean":
+      return (
+        <div className="nodrag flex">
+          <Switch checked={!!value} onCheckedChange={change} />
+        </div>
+      );
+    case "textarea":
+      return (
+        <Textarea
+          className="nodrag nowheel min-h-20 resize font-mono text-xs"
+          spellCheck={false}
+          value={value ?? ""}
+          onChange={(event) => change(event.target.value)}
+        />
+      );
+    case "mapping":
+      return <Mapping {...props} />;
+    case "ports":
+      return <AttributePorts {...props} />;
+    case "service_data":
+      return <ServiceData {...props} />;
+    default:
+      return <Input className={compactInput} value={value ?? ""} onChange={(event) => change(event.target.value)} />;
+  }
+}
+
+const letter = (index: number) => (index < 26 ? String.fromCharCode(65 + index) : `${index + 1}`);
+
+function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
+  const { defs, preview, duplicate } = useContext(EditorContext);
+  const { updateNodeData, deleteElements } = useReactFlow();
+  const updateInternals = useUpdateNodeInternals();
+  const connectedKey = useStore((state) =>
+    state.edges
+      .filter((edge) => edge.target === id)
+      .map((edge) => edge.targetHandle)
+      .sort()
+      .join("\n"),
+  );
+  const connected = new Set(connectedKey ? connectedKey.split("\n") : []);
+  const def = defs[data.type];
+  const config = def ? { ...defaultConfig(def), ...data.config } : data.config;
+
+  // Entrées libres : toutes celles qui sont branchées plus une vide.
+  const used = [...connected].map((h) => /^in(\d+)$/.exec(h)?.[1]).filter(Boolean).map(Number);
+  const variadicCount = def?.variadic ? Math.max(2, (used.length ? Math.max(...used) + 1 : 0) + 1) : 0;
+
+  const handlesKey = `${variadicCount}|${JSON.stringify(config.attributes)}|${JSON.stringify(config.data?.map?.((r: any) => r.key))}`;
+  const measured = useRef(handlesKey);
+  useEffect(() => {
+    if (measured.current === handlesKey) return;
+    measured.current = handlesKey;
+    updateInternals(id);
+  }, [handlesKey]);
+
+  if (!def) {
+    return <div className="rounded-lg border border-destructive bg-card p-3 text-sm">Nœud inconnu : {data.type}</div>;
+  }
+
+  const set = (key: string, value: any) =>
+    updateNodeData(id, (node) => ({ config: { ...(node.data as HNode["data"]).config, [key]: value } }));
+  const color = CATEGORY_COLORS[def.category];
+  const error = preview?.errors[id] ?? preview?.runtime_errors?.[id];
+  const outputs = preview?.outputs[id];
+  const execInputs = def.inputs.filter((i) => i.kind === "exec");
+  const valueInputs = def.inputs.filter((i) => i.kind === "value");
+  const result = data.type === "output" && preview?.result?.has_value ? preview.result : null;
+
+  return (
+    <div
+      className={cn(
+        "w-64 rounded-lg border bg-card text-card-foreground shadow-md transition-shadow",
+        selected && "border-ring ring-2 ring-ring/40",
+        error && "border-destructive",
+        data.type === "output" && "w-72",
+      )}
+    >
+      <div className="group flex items-center gap-2 rounded-t-lg border-b px-3 py-2" style={{ background: `${color}14` }}>
+        <span className="size-2 shrink-0 rounded-full" style={{ background: color }} />
+        <Tooltip label={def.description}>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{def.label}</span>
+        </Tooltip>
+        {error && (
+          <Tooltip label={error}>
+            <span className="text-destructive">
+              <AlertTriangle className="size-4" />
+            </span>
+          </Tooltip>
+        )}
+        <span className={cn("flex opacity-0 transition-opacity group-hover:opacity-100", selected && "opacity-100")}>
+          {data.type !== "output" && (
+            <Button variant="ghost" size="icon-sm" className="nodrag size-6" title="Dupliquer" onClick={() => duplicate(id)}>
+              <Copy />
+            </Button>
+          )}
+          <Button variant="ghost" size="icon-sm" className="nodrag size-6" title="Supprimer" onClick={() => deleteElements({ nodes: [{ id }] })}>
+            <X />
+          </Button>
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-1 py-2">
+        {execInputs.map((input) => (
+          <InputRow key={input.id} port={input} connected label={input.label || "Exécuter"} value={null} />
+        ))}
+        {valueInputs.map((input) => (
+          <InputRow
+            key={input.id}
+            port={input}
+            connected={connected.has(input.id)}
+            label={input.label}
+            value={config[input.id]}
+            onChange={(value) => set(input.id, value)}
+          />
+        ))}
+        {Array.from({ length: variadicCount }, (_, index) => (
+          <InputRow
+            key={`in${index}`}
+            port={{ id: `in${index}`, type: def.variadic!, default: null, optional: !connected.has(`in${index}`) }}
+            connected={connected.has(`in${index}`)}
+            label={letter(index)}
+            value={null}
+          />
+        ))}
+        {def.params.length > 0 && (
+          <div className="flex flex-col gap-2 px-3 py-1">
+            {def.params.map((param) => (
+              <div key={param.id} className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-muted-foreground">{param.label}</span>
+                <ParamControl nodeId={id} param={param} config={config} set={set} connected={connected} />
+                {param.help && <span className="text-[11px] text-muted-foreground">{param.help}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+        {def.outputs.length > 0 && data.type !== "output" && (
+          <div className={cn("flex flex-col gap-1", (def.params.length > 0 || valueInputs.length > 0 || variadicCount > 0) && "mt-1 border-t pt-2")}>
+            {def.outputs.map((output) => (
+              <OutputRow key={output.id} port={output} value={outputs?.[output.id]} hasPreview={!!outputs} />
+            ))}
+          </div>
+        )}
+        {result && (
+          <div className="mx-3 mt-1 rounded-md bg-muted px-3 py-2">
+            <div className="text-[11px] text-muted-foreground">Résultat</div>
+            <div className="truncate font-mono text-lg font-semibold" title={formatValue(result.value)}>
+              {result.available === false ? "indisponible" : formatValue(result.value)}
+            </div>
+          </div>
+        )}
+        {error && <div className="px-3 text-xs text-destructive">{error}</div>}
+      </div>
+    </div>
+  );
+}
+
+export const FlowNode = memo(FlowNodeComponent);

@@ -1,0 +1,300 @@
+"""Validation et exécution d'un graphe."""
+
+from __future__ import annotations
+
+import copy
+import re
+from typing import Any, Awaitable, Callable
+
+from .base import COMMANDABLE, NODES, PLATFORMS, EvalContext, NodeError, NodeRun
+from .values import parse_literal
+
+MAX_NODES = 300
+MAX_ACTION_STEPS = 200
+MAX_WAIT = 3600.0
+
+VARIADIC_HANDLE = re.compile(r"^in(\d+)$")
+
+
+class GraphError(ValueError):
+    """Graphe refusé à l'enregistrement."""
+
+
+def _defaults(definition) -> dict[str, Any]:
+    config = {p["id"]: copy.deepcopy(p["default"]) for p in definition.params}
+    for item in definition.inputs:
+        if item["default"] is not None:
+            config[item["id"]] = item["default"]
+    return config
+
+
+def _config(node: dict) -> dict[str, Any]:
+    definition = NODES[node["type"]]
+    config = _defaults(definition)
+    config.update({k: v for k, v in (node.get("config") or {}).items() if v is not None})
+    return config
+
+
+def _input_ids(node: dict) -> set[str]:
+    definition = NODES[node["type"]]
+    ids = {item["id"] for item in definition.inputs}
+    config = _config(node)
+    if node["type"] == "output":
+        ids |= {f"attr:{name}" for name in config["attributes"]}
+    if node["type"] == "call_service":
+        ids |= {f"data:{row.get('key')}" for row in config["data"] if row.get("key")}
+    return ids
+
+
+def _is_exec_input(node: dict, handle: str) -> bool:
+    return any(i["id"] == handle and i["kind"] == "exec" for i in NODES[node["type"]].inputs)
+
+
+def _is_exec_output(node: dict, handle: str) -> bool:
+    return any(o["id"] == handle and o["kind"] == "exec" for o in NODES[node["type"]].outputs)
+
+
+def topological_order(nodes: dict[str, dict], edges: list[dict]) -> list[str]:
+    pending = {node_id: 0 for node_id in nodes}
+    following: dict[str, list[str]] = {node_id: [] for node_id in nodes}
+    for edge in edges:
+        pending[edge["target"]] += 1
+        following[edge["source"]].append(edge["target"])
+    ready = [node_id for node_id, count in pending.items() if count == 0]
+    order: list[str] = []
+    while ready:
+        node_id = ready.pop(0)
+        order.append(node_id)
+        for target in following[node_id]:
+            pending[target] -= 1
+            if pending[target] == 0:
+                ready.append(target)
+    if len(order) != len(nodes):
+        raise GraphError("Le graphe contient une boucle (utilisez « Valeur actuelle » pour boucler)")
+    return order
+
+
+def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
+    """`strict` exige un graphe publiable ; l'aperçu accepte un graphe incomplet."""
+    if platform not in PLATFORMS:
+        raise GraphError(f"Type d'entité inconnu : {platform}")
+    node_list = graph.get("nodes") or []
+    edges = graph.get("edges") or []
+    if len(node_list) > MAX_NODES:
+        raise GraphError(f"Trop de nœuds (maximum {MAX_NODES})")
+    nodes: dict[str, dict] = {}
+    for node in node_list:
+        definition = NODES.get(node.get("type"))
+        if definition is None:
+            raise GraphError(f"Type de nœud inconnu : {node.get('type')}")
+        if definition.platforms and platform not in definition.platforms:
+            raise GraphError(f"« {definition.label} » n'est pas disponible pour ce type d'entité")
+        if node["id"] in nodes:
+            raise GraphError("Identifiants de nœuds en double")
+        nodes[node["id"]] = node
+
+    taken: set[tuple[str, str]] = set()
+    for edge in edges:
+        source, target = nodes.get(edge.get("source")), nodes.get(edge.get("target"))
+        if source is None or target is None:
+            raise GraphError("Lien vers un nœud inexistant")
+        handle, source_handle = edge.get("targetHandle"), edge.get("sourceHandle")
+        target_def, source_def = NODES[target["type"]], NODES[source["type"]]
+        variadic = bool(target_def.variadic and VARIADIC_HANDLE.match(handle or ""))
+        if not variadic and handle not in _input_ids(target):
+            raise GraphError(f"Entrée inconnue sur « {target_def.label} »")
+        if source_handle not in {o["id"] for o in source_def.outputs}:
+            raise GraphError(f"Sortie inconnue sur « {source_def.label} »")
+        if _is_exec_output(source, source_handle) != _is_exec_input(target, handle):
+            raise GraphError("Un lien d'action ne peut pas transporter une valeur")
+        if not _is_exec_input(target, handle):
+            if (target["id"], handle) in taken:
+                raise GraphError("Une entrée ne peut recevoir qu'un seul lien")
+            taken.add((target["id"], handle))
+
+    topological_order(nodes, edges)
+
+    outputs = [n for n in node_list if n["type"] == "output"]
+    if len(outputs) > 1:
+        raise GraphError("Une entité n'a qu'un seul nœud « Sortie »")
+    if strict and platform in ("sensor", "binary_sensor"):
+        if not outputs or (outputs[0]["id"], "value") not in taken:
+            raise GraphError("Reliez une valeur à l'entrée « État » du nœud « Sortie »")
+
+
+def referenced_entities(graph: dict) -> set[str]:
+    found: set[str] = set()
+    for node in graph.get("nodes") or []:
+        config = node.get("config") or {}
+        if node["type"] in ("entity", "entity_info") and config.get("entity_id"):
+            found.add(config["entity_id"])
+        elif node["type"] == "entities":
+            found.update(config.get("entity_ids") or [])
+    return found
+
+
+def evaluate(graph: dict, ctx: EvalContext) -> tuple[dict[str, dict], dict[str, str]]:
+    """Évalue tous les nœuds de valeur. Retourne (sorties, erreurs) par nœud."""
+    nodes = {node["id"]: node for node in graph.get("nodes") or []}
+    edges = graph.get("edges") or []
+    incoming: dict[str, list[dict]] = {node_id: [] for node_id in nodes}
+    for edge in edges:
+        incoming[edge["target"]].append(edge)
+
+    outputs: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    for node_id in topological_order(nodes, edges):
+        node = nodes[node_id]
+        definition = NODES[node["type"]]
+        if definition.evaluate is None:
+            continue
+        config = _config(node)
+        inputs = {
+            item["id"]: config.get(item["id"])
+            for item in definition.inputs
+            if item["kind"] == "value"
+        }
+        connected: set[str] = set()
+        variadic: list[tuple[int, Any]] = []
+        for edge in incoming[node_id]:
+            if _is_exec_input(node, edge["targetHandle"]):
+                continue
+            value = outputs.get(edge["source"], {}).get(edge["sourceHandle"])
+            match = VARIADIC_HANDLE.match(edge["targetHandle"])
+            if definition.variadic and match:
+                variadic.append((int(match.group(1)), value))
+            else:
+                inputs[edge["targetHandle"]] = value
+                connected.add(edge["targetHandle"])
+        run = NodeRun(
+            config=config,
+            inputs=inputs,
+            connected=connected,
+            variadic=[value for _, value in sorted(variadic, key=lambda item: item[0])],
+            state=ctx.state.setdefault(node_id, {}),
+            indexes=sorted(index for index, _ in variadic),
+        )
+        try:
+            outputs[node_id] = definition.evaluate(ctx, run)
+        except NodeError as err:
+            errors[node_id] = str(err)
+            outputs[node_id] = {}
+        except Exception as err:  # noqa: BLE001 - un nœud ne doit pas casser le flux
+            errors[node_id] = f"{type(err).__name__} : {err}"
+            outputs[node_id] = {}
+    for node_id in list(ctx.state):
+        if node_id not in nodes or not ctx.state[node_id]:
+            del ctx.state[node_id]
+    return outputs, errors
+
+
+def result_of(graph: dict, outputs: dict[str, dict]) -> dict | None:
+    """Valeur du nœud « Sortie », ou None si l'état n'est pas relié."""
+    node = next((n for n in graph.get("nodes") or [] if n["type"] == "output"), None)
+    if node is None:
+        return None
+    linked = {
+        e["targetHandle"] for e in graph.get("edges") or [] if e["target"] == node["id"]
+    }
+    result = dict(outputs.get(node["id"], {}))
+    result["has_value"] = "value" in linked
+    return result
+
+
+Evaluator = Callable[[], dict[str, dict]]
+
+
+async def run_event(
+    graph: dict,
+    trigger_type: str,
+    snapshot: Evaluator,
+    call_service: Callable[[str, str, dict, list[str]], Awaitable[None]],
+    sleep: Callable[[float], Awaitable[None]],
+) -> None:
+    """Parcourt les liens d'action à partir des déclencheurs du type demandé.
+
+    `snapshot` réévalue les valeurs juste avant chaque action.
+    """
+    nodes = {node["id"]: node for node in graph.get("nodes") or []}
+    edges = graph.get("edges") or []
+    steps = 0
+
+    def following(node_id: str, handle: str) -> list[str]:
+        return [e["target"] for e in edges if e["source"] == node_id and e["sourceHandle"] == handle]
+
+    def value_of(node: dict, handle: str, outputs: dict) -> tuple[bool, Any]:
+        for edge in edges:
+            if edge["target"] == node["id"] and edge["targetHandle"] == handle:
+                return True, outputs.get(edge["source"], {}).get(edge["sourceHandle"])
+        return False, None
+
+    async def run(node_id: str) -> None:
+        nonlocal steps
+        steps += 1
+        if steps > MAX_ACTION_STEPS:
+            raise GraphError("Trop d'actions enchaînées")
+        node = nodes[node_id]
+        config = _config(node)
+        outputs = snapshot()
+        handle = "then"
+        if node["type"] == "call_service":
+            domain, _, service = str(config["service"]).partition(".")
+            if not service:
+                raise GraphError("Aucune action choisie dans « Appeler une action »")
+            data: dict[str, Any] = {}
+            for row in config["data"]:
+                key = row.get("key")
+                if not key:
+                    continue
+                connected, value = value_of(node, f"data:{key}", outputs)
+                if not connected:
+                    value = parse_literal(row.get("value", ""))
+                if value is None:
+                    raise GraphError(f"Donnée « {key} » indisponible : action annulée")
+                data[key] = value
+            await call_service(domain, service, data, list(config["target"]))
+        elif node["type"] == "branch":
+            _, condition = value_of(node, "condition", outputs)
+            if condition is None:
+                return
+            from .values import to_bool
+
+            handle = "true" if to_bool(condition) else "false"
+        elif node["type"] == "wait":
+            connected, seconds = value_of(node, "seconds", outputs)
+            if not connected:
+                seconds = config["seconds"]
+            try:
+                seconds = float(seconds)
+            except (TypeError, ValueError):
+                seconds = 0.0
+            await sleep(min(max(seconds, 0.0), MAX_WAIT))
+        for target in following(node_id, handle):
+            await run(target)
+
+    for node in nodes.values():
+        if node["type"] == trigger_type:
+            for target in following(node["id"], "exec"):
+                await run(target)
+
+
+def persistent_state(state: dict[str, dict]) -> dict[str, dict]:
+    """Retire les clés volatiles avant l'enregistrement sur disque."""
+    result = {}
+    for node_id, values in state.items():
+        kept = {k: v for k, v in values.items() if not k.startswith("_")}
+        if kept:
+            result[node_id] = kept
+    return result
+
+
+__all__ = [
+    "COMMANDABLE",
+    "GraphError",
+    "evaluate",
+    "persistent_state",
+    "referenced_entities",
+    "result_of",
+    "run_event",
+    "validate",
+]
