@@ -13,6 +13,7 @@ Créez des entités Home Assistant avec un **éditeur visuel à nœuds** : comme
 - **Retour dans le temps** : une barre en bas rejoue le graphe sur 1 h à 7 jours (historique du recorder) et montre les valeurs de chaque nœud à l'instant choisi.
 - **Valeurs directes** : tapez une constante dans une entrée libre, sans créer de nœud « Nombre ».
 - **Interface** dans le style shadcn/ui, thème clair/sombre suivant Home Assistant, utilisable sur mobile.
+- **Rangement automatique** des nœuds (bouton « Ranger », annulable).
 - Annuler/rétablir, copier/coller entre entités, duplication, import/export JSON.
 
 ### Nœuds disponibles
@@ -23,6 +24,7 @@ Créez des entités Home Assistant avec un **éditeur visuel à nœuds** : comme
 | Maths | Addition, soustraction, multiplication, division, modulo, puissance, pourcentage, fonctions (abs, racine, log, trigonométrie…), arrondi, bornes, changement d'échelle |
 | Agrégation | Somme, moyenne, médiane, minimum, maximum, étendue, écart type, comptages |
 | Temps et signal | **Intégrale**, **dérivée**, fenêtre glissante, lissage, dernière variation, compteur, durée d'activité, retards, hystérésis, mémoire, échantillonnage |
+| Horaires et tarifs | Plage horaire (jours de la semaine, passage de minuit), **Tempo EDF** (couleur, heures creuses, prix en cours) |
 | Logique | Comparaisons, entre deux bornes, ET, OU, OU exclusif, NON, si/alors/sinon, correspondance, valeur de secours |
 | Texte | Conversions, composition de texte, transformations, recherche, expression Jinja |
 | Déclencheurs et actions | Allumage, extinction, appui, choix d'une valeur → appel d'action, condition, attente |
@@ -56,6 +58,12 @@ L'unité réglée sur l'entité s'affiche avec le résultat ; les durées sont d
 | `Ctrl+C` / `Ctrl+V` / `Ctrl+D` | Copier / coller / dupliquer des nœuds |
 | `Suppr` | Supprimer la sélection |
 | `Tab` | Chercher un nœud |
+
+### Tempo EDF
+
+Branchez sur « Couleur actuelle » l'entité de votre intégration ou de votre compteur qui donne la couleur **en cours** (celle qui change à 6 h) : « Bleu », « Blanc », « Rouge » ou un code Linky (`HPJB`, `HCJR`…). Saisissez les six prix de votre contrat.
+
+Coût du jour : `puissance (W) × prix ÷ 1000`, puis « Intégrale » en base « par heure », remise à zéro chaque jour.
 
 ### Bon à savoir
 

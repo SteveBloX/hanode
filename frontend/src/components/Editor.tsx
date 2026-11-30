@@ -28,6 +28,7 @@ import {
   Upload,
   Copy,
   History,
+  LayoutGrid,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { callWS, CATEGORY_COLORS, cn, downloadJson, errorText, PLATFORMS, shortState, TYPE_COLORS, uid, useHass } from "../lib";
@@ -38,6 +39,7 @@ import { formatTime, HistoryBar, useTimeline } from "./History";
 import { PastStates } from "./pickers";
 import { NodeSearch, Palette } from "./Palette";
 import { RemovableEdge } from "./RemovableEdge";
+import { autoLayout } from "../layout";
 import { Settings } from "./Settings";
 
 const nodeTypes = { hanode: FlowNode };
@@ -110,7 +112,7 @@ function EditorInner(props: EditorProps) {
 
   const [nodes, setNodes, onNodesChange] = useNodesState<HNode>(toRfNodes(flow.graph));
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(flow.graph.edges);
-  const { screenToFlowPosition } = useReactFlow<HNode>();
+  const { screenToFlowPosition, getInternalNode, fitView } = useReactFlow<HNode>();
   const wrapper = useRef<HTMLDivElement>(null);
   const [settings, setSettings] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -325,6 +327,26 @@ function EditorInner(props: EditorProps) {
     ]);
   };
 
+  /** Range les nœuds en colonnes ; Ctrl+Z annule. */
+  const tidyUp = () => {
+    const boxes = nodes.map((node) => {
+      const internal = getInternalNode(node.id);
+      const bounds = internal?.internals.handleBounds;
+      const handles = [...(bounds?.source ?? []), ...(bounds?.target ?? [])];
+      return {
+        id: node.id,
+        ...node.position,
+        width: internal?.measured.width ?? 256,
+        height: internal?.measured.height ?? 150,
+        ports: Object.fromEntries(handles.map((h) => [h.id!, h.y])),
+      };
+    });
+    const positions = autoLayout(boxes, graph.edges);
+    setNodes((current) => current.map((n) => ({ ...n, position: positions[n.id] ?? n.position })));
+    // Après le rendu des nouvelles positions.
+    setTimeout(() => fitView({ maxZoom: 1, padding: 0.2, duration: 300 }), 50);
+  };
+
   const selectedIds = () => nodes.filter((n) => n.selected).map((n) => n.id);
 
   const keys = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -513,7 +535,10 @@ function EditorInner(props: EditorProps) {
                 aria-pressed={timeline.active}
                 onClick={timeline.active ? timeline.close : timeline.open}
               >
-                <History /> Historique
+                <History /> <span className="hidden sm:inline">Historique</span>
+              </Button>
+              <Button variant="outline" size="sm" title="Ranger les nœuds automatiquement" onClick={tidyUp}>
+                <LayoutGrid /> <span className="hidden sm:inline">Ranger</span>
               </Button>
             </div>
             {timeline.active && (

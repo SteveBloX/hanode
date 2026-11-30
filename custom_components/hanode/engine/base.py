@@ -15,6 +15,7 @@ CATEGORIES: list[dict[str, str]] = [
     {"id": "math", "label": "Maths"},
     {"id": "stats", "label": "Agrégation"},
     {"id": "time", "label": "Temps et signal"},
+    {"id": "schedule", "label": "Horaires et tarifs"},
     {"id": "logic", "label": "Logique"},
     {"id": "text", "label": "Texte et conversion"},
     {"id": "event", "label": "Déclencheurs"},

@@ -71,6 +71,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
   math: "#3b82f6",
   stats: "#8b5cf6",
   time: "#d946ef",
+  schedule: "#14b8a6",
   logic: "#10b981",
   text: "#f59e0b",
   event: "#f43f5e",

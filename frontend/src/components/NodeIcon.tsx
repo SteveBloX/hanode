@@ -13,6 +13,8 @@ import {
   Boxes,
   Braces,
   Calculator,
+  CalendarClock,
+  Euro,
   Camera,
   CaseSensitive,
   ChartArea,
@@ -116,6 +118,9 @@ const ICONS: Record<string, LucideIcon> = {
   latch: Pin,
   sample_hold: Camera,
 
+  time_range: CalendarClock,
+  tempo: Euro,
+
   compare: ChevronsLeftRight,
   between: BetweenHorizontalStart,
   and: Ampersand,
@@ -152,6 +157,7 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   math: Calculator,
   stats: Sigma,
   time: Activity,
+  schedule: CalendarClock,
   logic: Shield,
   text: Type,
   event: Zap,

@@ -276,6 +276,32 @@ function ServiceData({ nodeId, config, set, connected }: ParamProps) {
   );
 }
 
+function Days({ value, onChange }: { value: number[]; onChange: (value: number[]) => void }) {
+  return (
+    <div className="nodrag flex gap-1" role="group" aria-label="Jours">
+      {["L", "M", "M", "J", "V", "S", "D"].map((label, index) => {
+        const day = index + 1;
+        const on = value.includes(day);
+        return (
+          <button
+            key={day}
+            type="button"
+            aria-pressed={on}
+            title={["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"][index]}
+            onClick={() => onChange(on ? value.filter((d) => d !== day) : [...value, day].sort())}
+            className={cn(
+              "size-7 rounded-md border text-xs",
+              on ? "border-primary bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent",
+            )}
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function ParamControl(props: ParamProps) {
   const { param, config, set } = props;
   const value = config[param.id];
@@ -301,6 +327,10 @@ function ParamControl(props: ParamProps) {
       return <Select className="nodrag h-8 text-xs" value={value} onChange={change} options={param.options ?? []} />;
     case "number":
       return <NumberInput className={compactInput} value={value} onChange={change} />;
+    case "time":
+      return <Input type="time" className={compactInput} value={value ?? ""} onChange={(event) => change(event.target.value)} />;
+    case "days":
+      return <Days value={value ?? []} onChange={change} />;
     case "boolean":
       return (
         <div className="nodrag flex">

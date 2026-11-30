@@ -1,6 +1,13 @@
 """Moteur de graphes HANode, indépendant de Home Assistant."""
 
-from . import nodes_action, nodes_io, nodes_logic, nodes_math, nodes_time  # noqa: F401 - enregistrement
+from . import (  # noqa: F401 - enregistrement
+    nodes_action,
+    nodes_io,
+    nodes_logic,
+    nodes_math,
+    nodes_schedule,
+    nodes_time,
+)
 from .base import CATEGORIES, COMMANDABLE, NODES, PLATFORMS, EvalContext, StateInfo
 from .graph import (
     GraphError,

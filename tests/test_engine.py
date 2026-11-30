@@ -320,3 +320,40 @@ def test_subgraph_keeps_only_dependencies():
     assert ids({"add"}) == {"add", "s"}
     # « Valeur actuelle » dépend de la sortie, donc de tout ce qui la calcule.
     assert ids({"r"}) == {"r", "cur", "o", "add", "s"}
+
+def test_time_range_across_midnight():
+    graph = {"nodes": [n("r", "time_range", days=[6])], "edges": []}
+
+    def at(hours):
+        # START est un samedi à 12 h.
+        outputs, errors, _ = run(graph, seconds=hours * 3600)
+        assert not errors
+        return outputs["r"]["active"], outputs["r"]["remaining"]
+
+    assert at(0) == (False, 0)
+    assert at(10) == (True, 480)
+    # Dimanche à 5 h : la plage a commencé samedi.
+    assert at(17) == (True, 60)
+    assert at(18) == (False, 0)
+    assert at(34) == (False, 0)
+
+
+def test_tempo():
+    prices = {f"{c}_{p}": i for i, (c, p) in enumerate(
+        ((c, p) for c in ("blue", "white", "red") for p in ("hc", "hp")), start=1)}
+
+    def tempo(color, seconds=0):
+        graph = {"nodes": [n("c", "text_constant", value=color), n("t", "tempo", **prices)],
+                 "edges": [e("c", "t", "color", "value")]}
+        outputs, errors, _ = run(graph, seconds=seconds)
+        assert not errors
+        return outputs["t"]
+
+    midday = tempo("Rouge 🔴")
+    assert (midday["price"], midday["period"], midday["is_red"]) == (6, "HP Rouge", True)
+    assert tempo("blue", 11 * 3600)["price"] == 1
+    # Le code du compteur impose la période, quelle que soit l'heure.
+    assert tempo("HCJW")["period"] == "HC Blanc"
+    assert tempo("HP BLEU", 11 * 3600)["price"] == 2
+    unknown = tempo("inconnu")
+    assert unknown["price"] is None and unknown["color"] is None and unknown["is_red"] is None
