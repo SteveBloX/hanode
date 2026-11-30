@@ -2,7 +2,7 @@ import { PLATFORMS } from "../lib";
 import type { Flow, FlowOptions, Info } from "../types";
 import { Button, Dialog, Field, Input, NumberInput, Select, Textarea } from "../ui";
 
-const UNITS = ["W", "kW", "Wh", "kWh", "V", "A", "°C", "°F", "%", "lx", "ppm", "hPa", "m", "km", "km/h", "L", "m³", "€", "s", "min", "h"];
+const UNITS = ["W", "kW", "Wh", "kWh", "V", "A", "°C", "°F", "%", "lx", "ppm", "hPa", "m", "km", "km/h", "L", "m³", "€", "ms", "s", "min", "h", "d"];
 
 export function Settings({
   open,

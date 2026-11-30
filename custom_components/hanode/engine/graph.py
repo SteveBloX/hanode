@@ -133,67 +133,110 @@ def referenced_entities(graph: dict) -> set[str]:
     return found
 
 
+class Plan:
+    """Graphe préparé une fois : évite de refaire l'analyse à chaque évaluation."""
+
+    def __init__(self, graph: dict) -> None:
+        nodes = {node["id"]: node for node in graph.get("nodes") or []}
+        edges = graph.get("edges") or []
+        incoming: dict[str, list[dict]] = {node_id: [] for node_id in nodes}
+        for edge in edges:
+            incoming[edge["target"]].append(edge)
+
+        self.node_ids = set(nodes)
+        self.steps: list[tuple] = []
+        for node_id in topological_order(nodes, edges):
+            node = nodes[node_id]
+            definition = NODES[node["type"]]
+            if definition.evaluate is None:
+                continue
+            config = _config(node)
+            base = {
+                item["id"]: config.get(item["id"])
+                for item in definition.inputs
+                if item["kind"] == "value"
+            }
+            wires: list[tuple[str, str, str]] = []
+            many: list[tuple[int, str | None, Any]] = []
+            for edge in incoming[node_id]:
+                if _is_exec_input(node, edge["targetHandle"]):
+                    continue
+                match = VARIADIC_HANDLE.match(edge["targetHandle"])
+                if definition.variadic and match:
+                    many.append((int(match.group(1)), edge["source"], edge["sourceHandle"]))
+                else:
+                    wires.append((edge["targetHandle"], edge["source"], edge["sourceHandle"]))
+            if definition.variadic:
+                # Une entrée libre peut porter une valeur saisie directement.
+                wired = {index for index, _, _ in many}
+                for key, raw in (node.get("config") or {}).items():
+                    match = VARIADIC_HANDLE.match(key)
+                    if match and int(match.group(1)) not in wired and raw not in (None, ""):
+                        many.append((int(match.group(1)), None, parse_literal(raw)))
+            many.sort(key=lambda item: item[0])
+            connected = frozenset(handle for handle, _, _ in wires)
+            self.steps.append((node_id, definition, config, base, wires, connected, many))
+
+    def evaluate(self, ctx: EvalContext) -> tuple[dict[str, dict], dict[str, str]]:
+        """Évalue tous les nœuds de valeur. Retourne (sorties, erreurs) par nœud."""
+        outputs: dict[str, dict] = {}
+        errors: dict[str, str] = {}
+        for node_id, definition, config, base, wires, connected, many in self.steps:
+            inputs = dict(base)
+            for handle, source, source_handle in wires:
+                inputs[handle] = outputs.get(source, {}).get(source_handle)
+            run = NodeRun(
+                config=config,
+                inputs=inputs,
+                connected=connected,
+                variadic=[
+                    value if source is None else outputs.get(source, {}).get(value)
+                    for _, source, value in many
+                ],
+                state=ctx.state.setdefault(node_id, {}),
+                indexes=[index for index, _, _ in many],
+            )
+            try:
+                outputs[node_id] = definition.evaluate(ctx, run)
+            except NodeError as err:
+                errors[node_id] = str(err)
+                outputs[node_id] = {}
+            except Exception as err:  # noqa: BLE001 - un nœud ne doit pas casser le flux
+                errors[node_id] = f"{type(err).__name__} : {err}"
+                outputs[node_id] = {}
+        for node_id in list(ctx.state):
+            if node_id not in self.node_ids or not ctx.state[node_id]:
+                del ctx.state[node_id]
+        return outputs, errors
+
+
 def evaluate(graph: dict, ctx: EvalContext) -> tuple[dict[str, dict], dict[str, str]]:
-    """Évalue tous les nœuds de valeur. Retourne (sorties, erreurs) par nœud."""
+    return Plan(graph).evaluate(ctx)
+
+
+def subgraph(graph: dict, wanted: set[str]) -> dict:
+    """Les nœuds demandés et tout ce dont leur calcul dépend."""
     nodes = {node["id"]: node for node in graph.get("nodes") or []}
     edges = graph.get("edges") or []
-    incoming: dict[str, list[dict]] = {node_id: [] for node_id in nodes}
+    sources: dict[str, list[str]] = {node_id: [] for node_id in nodes}
     for edge in edges:
-        incoming[edge["target"]].append(edge)
-
-    outputs: dict[str, dict] = {}
-    errors: dict[str, str] = {}
-    for node_id in topological_order(nodes, edges):
-        node = nodes[node_id]
-        definition = NODES[node["type"]]
-        if definition.evaluate is None:
+        sources[edge["target"]].append(edge["source"])
+    output = next((i for i, node in nodes.items() if node["type"] == "output"), None)
+    needed: set[str] = set()
+    stack = [node_id for node_id in wanted if node_id in nodes]
+    while stack:
+        node_id = stack.pop()
+        if node_id in needed:
             continue
-        config = _config(node)
-        inputs = {
-            item["id"]: config.get(item["id"])
-            for item in definition.inputs
-            if item["kind"] == "value"
-        }
-        connected: set[str] = set()
-        variadic: list[tuple[int, Any]] = []
-        for edge in incoming[node_id]:
-            if _is_exec_input(node, edge["targetHandle"]):
-                continue
-            value = outputs.get(edge["source"], {}).get(edge["sourceHandle"])
-            match = VARIADIC_HANDLE.match(edge["targetHandle"])
-            if definition.variadic and match:
-                variadic.append((int(match.group(1)), value))
-            else:
-                inputs[edge["targetHandle"]] = value
-                connected.add(edge["targetHandle"])
-        if definition.variadic:
-            # Une entrée libre peut porter une valeur saisie directement.
-            wired = {index for index, _ in variadic}
-            for key, raw in (node.get("config") or {}).items():
-                match = VARIADIC_HANDLE.match(key)
-                if match and int(match.group(1)) not in wired and raw not in (None, ""):
-                    variadic.append((int(match.group(1)), parse_literal(raw)))
-        run = NodeRun(
-            config=config,
-            inputs=inputs,
-            connected=connected,
-            variadic=[value for _, value in sorted(variadic, key=lambda item: item[0])],
-            state=ctx.state.setdefault(node_id, {}),
-            indexes=sorted(index for index, _ in variadic),
-        )
-        try:
-            outputs[node_id] = definition.evaluate(ctx, run)
-        except NodeError as err:
-            errors[node_id] = str(err)
-            outputs[node_id] = {}
-        except Exception as err:  # noqa: BLE001 - un nœud ne doit pas casser le flux
-            errors[node_id] = f"{type(err).__name__} : {err}"
-            outputs[node_id] = {}
-    for node_id in list(ctx.state):
-        if node_id not in nodes or not ctx.state[node_id]:
-            del ctx.state[node_id]
-    return outputs, errors
-
+        needed.add(node_id)
+        stack.extend(sources[node_id])
+        # « Valeur actuelle » reboucle sur la sortie de l'entité.
+        if nodes[node_id]["type"] == "current_value" and output is not None:
+            stack.append(output)
+    return {
+        "nodes": [node for node_id, node in nodes.items() if node_id in needed],
+        "edges": [e for e in edges if e["source"] in needed and e["target"] in needed],
+    }
 
 def result_of(graph: dict, outputs: dict[str, dict]) -> dict | None:
     """Valeur du nœud « Sortie », ou None si l'état n'est pas relié."""

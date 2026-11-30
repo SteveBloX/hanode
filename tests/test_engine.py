@@ -293,3 +293,30 @@ def test_simulate_replays_history():
     assert [f["result"]["value"] for f in frames] == [0, 250, 500, 500]
     assert frames[1]["states"]["sensor.p"]["state"] == "1000"
     assert frames[2]["states"]["sensor.p"]["state"] == "0"
+
+def test_simulate_keeps_peaks_between_frames():
+    graph = {"nodes": [n("s", "entity", entity_id="sensor.p"), n("o", "output")],
+             "edges": [e("s", "o", "value", "value")]}
+    history = {"sensor.p": [(t, engine.StateInfo(v, {}, t))
+                            for t, v in ((0, "0"), (10, "800"), (20, "0"))]}
+
+    def make_context(now, get_state, state, current):
+        return engine.EvalContext(now=now, local_now=START, get_state=get_state, state=state)
+
+    frames = asyncio.run(engine.simulate(graph, history, 0, 100, [0, 100], make_context))
+    # L'impulsion est invisible aux deux images, mais pas dans le résumé.
+    assert [f["result"]["value"] for f in frames] == [0, 0]
+    assert frames[1]["ranges"]["result"] == [80, 0, 800]
+    assert frames[1]["ranges"]["s.value"] == [80, 0, 800]
+
+def test_subgraph_keeps_only_dependencies():
+    graph = {
+        "nodes": [n("s", "entity", entity_id="a.a"), n("add", "add"), n("o", "output"),
+                  n("alone", "number_constant"), n("cur", "current_value"), n("r", "round")],
+        "edges": [e("s", "add", "in0", "value"), e("add", "o", "value"), e("cur", "r", "x", "value")],
+    }
+    ids = lambda wanted: {node["id"] for node in engine.subgraph(graph, wanted)["nodes"]}
+    assert ids({"alone"}) == {"alone"}
+    assert ids({"add"}) == {"add", "s"}
+    # « Valeur actuelle » dépend de la sortie, donc de tout ce qui la calcule.
+    assert ids({"r"}) == {"r", "cur", "o", "add", "s"}

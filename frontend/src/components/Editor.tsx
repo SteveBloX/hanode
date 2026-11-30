@@ -31,15 +31,17 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { callWS, CATEGORY_COLORS, cn, downloadJson, errorText, PLATFORMS, shortState, TYPE_COLORS, uid, useHass } from "../lib";
-import type { Flow, Graph, GraphNode, Info, NodeDef, PortType, Preview } from "../types";
+import type { Flow, Graph, GraphNode, Info, NodeDef, PastState, PortType, Preview } from "../types";
 import { Badge, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Tooltip } from "../ui";
 import { defaultConfig, EditorContext, FlowNode, type HNode } from "./FlowNode";
 import { formatTime, HistoryBar, useTimeline } from "./History";
 import { PastStates } from "./pickers";
 import { NodeSearch, Palette } from "./Palette";
+import { RemovableEdge } from "./RemovableEdge";
 import { Settings } from "./Settings";
 
 const nodeTypes = { hanode: FlowNode };
+const edgeTypes = { removable: RemovableEdge };
 
 const toRfNodes = (graph: Graph): HNode[] =>
   graph.nodes.map((node) => ({
@@ -67,6 +69,11 @@ const toGraph = (nodes: HNode[], edges: Edge[]): Graph => ({
 
 export const snapshot = (flow: Pick<Flow, "name" | "options" | "graph">) =>
   JSON.stringify([flow.name, flow.options, flow.graph]);
+
+function commonUnit(states: Record<string, PastState> | undefined) {
+  const units = new Set(Object.values(states ?? {}).map((s) => s.unit));
+  return units.size === 1 ? ([...units][0] ?? undefined) : undefined;
+}
 
 // Presse-papiers partagé entre les entités.
 let clipboard: Graph | null = null;
@@ -159,9 +166,18 @@ function EditorInner(props: EditorProps) {
     selected && selectedOutput
       ? {
           label: `${defs[selected.data.type].label} (${selectedOutput.label.toLowerCase()})`,
+          key: `${selected.id}.${selectedOutput.id}`,
+          // Seule la lecture d'une entité a une unité connue.
+          unit: selected.data.type === "entity" ? frame?.states[selected.data.config.entity_id]?.unit ?? undefined : undefined,
           pick: (f: { outputs: Preview["outputs"] }) => f.outputs[selected.id]?.[selectedOutput.id],
         }
-      : { label: "Résultat", pick: (f: { result?: Preview["result"] }) => f.result?.value };
+      : {
+          label: "Résultat",
+          key: "result",
+          // À défaut d'unité réglée, celle commune à toutes les entrées.
+          unit: flow.options.unit_of_measurement || commonUnit(frame?.states),
+          pick: (f: { result?: Preview["result"] }) => f.result?.value,
+        };
 
   // --- Annuler / rétablir ----------------------------------------------------
   const history = useRef<{ past: string[]; future: string[]; current: string }>({ past: [], future: [], current: graphKey });
@@ -259,7 +275,22 @@ function EditorInner(props: EditorProps) {
     return true;
   };
 
+  // Tirer le bout d'un fil le rebranche ; le lâcher dans le vide le supprime.
+  const reconnecting = useRef<null | { done: boolean }>(null);
+  const onReconnect = (old: Edge, connection: Connection) => {
+    if (reconnecting.current) reconnecting.current.done = true;
+    setEdges((current) => current.filter((e) => e.id !== old.id));
+    connect(connection);
+  };
+  const onReconnectEnd = (_: unknown, edge: Edge) => {
+    if (reconnecting.current && !reconnecting.current.done) {
+      setEdges((current) => current.filter((e) => e.id !== edge.id));
+    }
+    reconnecting.current = null;
+  };
+
   const onConnectEnd = (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+    if (reconnecting.current) return;
     if (state.isValid || state.toNode || !state.fromNode || !state.fromHandle) return;
     const point = "changedTouches" in event ? event.changedTouches[0] : event;
     setSearch({
@@ -331,13 +362,15 @@ function EditorInner(props: EditorProps) {
   };
 
   const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
-  const context = useMemo(() => ({ defs, preview: shown, duplicate }), [defs, shown, duplicate]);
+  // Seuls les capteurs et les nombres portent une unité.
+  const unit = flow.platform === "sensor" || flow.platform === "number" ? flow.options.unit_of_measurement : null;
+  const context = useMemo(() => ({ defs, preview: shown, duplicate, unit }), [defs, shown, duplicate, unit]);
 
   const styledEdges = useMemo(
     () =>
       edges.map((edge) => {
         const type = sourceType(defs, nodes, edge.source, edge.sourceHandle!);
-        return { ...edge, animated: type === "exec", style: { stroke: TYPE_COLORS[type] } };
+        return { ...edge, type: "removable", animated: type === "exec", style: { stroke: TYPE_COLORS[type] } };
       }),
     [edges, defs, nodes.map((n) => n.id).join()],
   );
@@ -448,6 +481,11 @@ function EditorInner(props: EditorProps) {
               onEdgesChange={onEdgesChange}
               onConnect={(connection) => connect(connection)}
               onConnectEnd={onConnectEnd}
+              edgeTypes={edgeTypes}
+              onReconnect={onReconnect}
+              reconnectRadius={22}
+              onReconnectStart={() => (reconnecting.current = { done: false })}
+              onReconnectEnd={onReconnectEnd}
               isValidConnection={isValidConnection}
               fitView
               fitViewOptions={{ maxZoom: 1, padding: 0.2 }}

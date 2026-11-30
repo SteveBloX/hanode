@@ -184,7 +184,7 @@ function FlowList({
                       <span className="size-2 shrink-0 rounded-full bg-amber-500" title="Modifications non enregistrées" />
                     ) : (
                       platform !== "button" && (
-                        <span className="max-w-20 truncate text-xs text-muted-foreground">
+                        <span className="max-w-28 truncate text-xs text-muted-foreground">
                           {state ? shortState(state.state, state.attributes.unit_of_measurement) : ""}
                         </span>
                       )

@@ -105,6 +105,8 @@ export interface HistoryFrame {
   errors: Preview["errors"];
   result: Preview["result"];
   states: Record<string, PastState>;
+  /** [moyenne, min, max] depuis l'image précédente, par « nœud.sortie » ou « result ». */
+  ranges: Record<string, [number, number, number]>;
 }
 
 export interface PastState {
@@ -117,6 +119,8 @@ export interface HistoryData {
   end: number;
   frames: HistoryFrame[];
   warnings: string[];
+  /** Nœuds effectivement calculés par cette réponse. */
+  nodes: string[];
 }
 
 export interface Preview {

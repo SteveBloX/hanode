@@ -45,6 +45,10 @@ Version minimale : Home Assistant 2025.1.
 2. Ajoutez des nœuds depuis la palette (clic ou glisser-déposer), avec la touche `Tab`, ou en lâchant un lien dans le vide.
 3. Reliez-les, puis **Créer**. L'entité apparaît immédiatement dans Home Assistant.
 
+Pour retirer un fil : survolez-le (ou touchez-le) puis cliquez la croix, ou tirez son extrémité et lâchez-la dans le vide.
+
+L'unité réglée sur l'entité s'affiche avec le résultat ; les durées sont décomposées (3725 s → « 1 h 02 min 05 s »).
+
 | Raccourci | Action |
 | --- | --- |
 | `Ctrl+S` | Enregistrer |

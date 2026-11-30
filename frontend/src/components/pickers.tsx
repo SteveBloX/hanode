@@ -70,8 +70,7 @@ function search<T>(items: T[], query: string, text: (item: T) => string): T[] {
 
 const friendly = (entity: HassEntity) => String(entity.attributes.friendly_name ?? entity.entity_id);
 
-const shortState = (entity: HassEntity) =>
-  `${entity.state}${entity.attributes.unit_of_measurement ? ` ${entity.attributes.unit_of_measurement}` : ""}`;
+const shortState = (entity: HassEntity) => roundState(entity.state, entity.attributes.unit_of_measurement);
 
 /** Renseigné quand l'éditeur affiche un instant passé. */
 export const PastStates = createContext<Record<string, PastState> | null>(null);

@@ -9,7 +9,7 @@ import {
 } from "@xyflow/react";
 import { AlertTriangle, Copy, Plus, X } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
-import { CATEGORY_COLORS, cn, formatValue, TYPE_COLORS, useHass } from "../lib";
+import { CATEGORY_COLORS, cn, formatValue, isDuration, TYPE_COLORS, useHass, withUnit } from "../lib";
 import type { NodeDef, Param, Port, PortType, Preview } from "../types";
 import { Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
 import { NodeIcon } from "./NodeIcon";
@@ -21,6 +21,8 @@ export const EditorContext = createContext<{
   defs: Record<string, NodeDef>;
   preview: Preview | null;
   duplicate: (id: string) => void;
+  /** Unité réglée sur l'entité, affichée avec le résultat. */
+  unit?: string | null;
 }>({ defs: {}, preview: null, duplicate: () => {} });
 
 export const defaultConfig = (def: NodeDef): Record<string, any> => ({
@@ -328,7 +330,7 @@ function ParamControl(props: ParamProps) {
 const letter = (index: number) => (index < 26 ? String.fromCharCode(65 + index) : `${index + 1}`);
 
 function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
-  const { defs, preview, duplicate } = useContext(EditorContext);
+  const { defs, preview, duplicate, unit } = useContext(EditorContext);
   const { updateNodeData, deleteElements } = useReactFlow();
   const updateInternals = useUpdateNodeInternals();
   const connectedKey = useStore((state) =>
@@ -448,8 +450,14 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
           <div className="mx-3 mt-1 rounded-md bg-muted px-3 py-2">
             <div className="text-[11px] text-muted-foreground">Résultat</div>
             <div className="truncate font-mono text-lg font-semibold" title={formatValue(result.value)}>
-              {result.available === false ? "indisponible" : formatValue(result.value)}
+              {result.available === false ? "indisponible" : withUnit(result.value, unit)}
             </div>
+            {/* La valeur brute reste visible quand la durée est décomposée. */}
+            {isDuration(unit) && result.available !== false && typeof result.value === "number" && (
+              <div className="font-mono text-[11px] text-muted-foreground">
+                {formatValue(result.value)} {unit}
+              </div>
+            )}
           </div>
         )}
         {error && <div className="px-3 text-xs text-destructive">{error}</div>}

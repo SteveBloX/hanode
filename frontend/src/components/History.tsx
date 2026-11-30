@@ -1,9 +1,11 @@
 /* Retour dans le temps : rejoue le graphe sur une période et se déplace dedans. */
 import { ChevronLeft, ChevronRight, Radio, TriangleAlert } from "lucide-react";
-import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { affectedNodes, mergeHistory, signatures } from "../incremental";
 import { callWS, cn, errorText, formatValue, shortState, useHass } from "../lib";
 import type { Flow, HistoryData } from "../types";
 import { Button, Input, Tooltip } from "../ui";
+import { Chart, formatWithUnit } from "./Chart";
 
 const RANGES = [
   { hours: 1, label: "1 h" },
@@ -30,28 +32,55 @@ export function useTimeline(flow: () => Flow, logicKey: string) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** Ce qui a produit `data`, pour ne recalculer que les différences. */
+  const computed = useRef<{ query: Query; options: string; nodes: Record<string, string>; data: HistoryData } | null>(null);
+
   useEffect(() => {
     if (!query) return;
     let stale = false;
-    setLoading(true);
     const timer = setTimeout(async () => {
       const { id, platform, options, graph } = flow();
-      try {
-        const result = await callWS<HistoryData>({
-          type: "hanode/history",
-          flow: { id: id ?? null, platform, options, graph },
-          start: query.end - query.hours * 3600,
-          end: query.end,
-          ...(query.at ? { at: query.at } : {}),
-        });
-        if (stale) return;
+      const nodes = signatures(graph);
+      const optionsKey = JSON.stringify(options);
+      const last = computed.current;
+      const same = last && last.query === query && last.options === optionsKey ? last : null;
+      const only = same ? affectedNodes(graph, same.nodes, nodes) : null;
+      const keep = (result: HistoryData) => {
+        computed.current = { query, options: optionsKey, nodes, data: result };
         setData(result);
         setError(null);
+      };
+      const request = (only: string[] | null, range: { start: number; end: number }) =>
+        callWS<HistoryData>({
+          type: "hanode/history",
+          flow: { id: id ?? null, platform, options, graph },
+          ...range,
+          ...(query.at ? { at: query.at } : {}),
+          ...(only ? { only } : {}),
+        });
+      const full = { start: query.end - query.hours * 3600, end: query.end };
+
+      // Rien à calculer (nœud supprimé, ou retour à l'état précédent).
+      if (same && only && !only.length) {
+        keep(mergeHistory(same.data, null, graph)!);
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      try {
+        let result: HistoryData | null = null;
+        if (same && only) {
+          const patch = await request(only, { start: same.data.start, end: same.data.end });
+          result = mergeHistory(same.data, patch, graph);
+        }
+        result ??= await request(null, full);
+        if (stale) return;
+        keep(result);
       } catch (error) {
         if (!stale) setError(errorText(error));
       }
       if (!stale) setLoading(false);
-    }, 300);
+    }, 200);
     return () => {
       stale = true;
       clearTimeout(timer);
@@ -84,6 +113,7 @@ export function useTimeline(flow: () => Flow, logicKey: string) {
       setQuery({ hours: 24, end });
     },
     close() {
+      computed.current = null;
       setQuery(null);
       setData(null);
       setError(null);
@@ -128,120 +158,30 @@ export const formatTime = (time: number) =>
     second: "2-digit",
   });
 
-const WIDTH = 1000;
-const HEIGHT = 48;
-
-/** Courbe en escalier (nombres) ou bandes (vrai/faux, textes). Une seule série. */
-function Plot({ values, index, onSeek }: { values: unknown[]; index: number; onSeek: (index: number) => void }) {
-  const numbers = values.map((v) => (typeof v === "number" ? v : null));
-  const known = values.filter((v) => v !== null && v !== undefined);
-  const numeric = known.length > 0 && known.every((v) => typeof v === "number");
-  const defined = numbers.filter((v): v is number => v !== null);
-  const min = Math.min(...defined);
-  const max = Math.max(...defined);
-  const step = WIDTH / Math.max(1, values.length - 1);
-  const y = (v: number) => (max === min ? HEIGHT / 2 : HEIGHT - 3 - ((v - min) / (max - min)) * (HEIGHT - 6));
-
-  let path = "";
-  if (numeric) {
-    let previous: number | null = null;
-    numbers.forEach((v, i) => {
-      if (v !== null) path += previous === null ? `M${i * step},${y(v)}` : `H${i * step}V${y(v)}`;
-      else if (previous !== null) path += `H${i * step}`;
-      previous = v;
-    });
-  }
-
-  // Segments de valeurs identiques.
-  const bands: { from: number; to: number; value: unknown }[] = [];
-  if (!numeric) {
-    values.forEach((value, i) => {
-      const last = bands[bands.length - 1];
-      if (last && formatValue(last.value) === formatValue(value)) last.to = i;
-      else bands.push({ from: i, to: i, value });
-    });
-  }
-
-  const seek = (event: PointerEvent<SVGSVGElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    onSeek(Math.round(((event.clientX - box.left) / box.width) * (values.length - 1)));
-  };
-
-  return (
-    <div className="flex items-stretch gap-2">
-      <div className="flex w-14 shrink-0 flex-col justify-between text-right text-[10px] text-muted-foreground">
-        {numeric && (
-          <>
-            <span className="truncate">{formatValue(max)}</span>
-            <span className="truncate">{formatValue(min)}</span>
-          </>
-        )}
-      </div>
-      <svg
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        preserveAspectRatio="none"
-        className="mx-2 h-12 min-w-0 flex-1 cursor-crosshair touch-none overflow-visible"
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          seek(event);
-        }}
-        onPointerMove={(event) => event.buttons === 1 && seek(event)}
-      >
-        <rect width={WIDTH} height={HEIGHT} fill="transparent" />
-        <line x1={0} x2={WIDTH} y1={HEIGHT} y2={HEIGHT} stroke="hsl(var(--border))" vectorEffect="non-scaling-stroke" />
-        {numeric ? (
-          <path d={path} fill="none" stroke="#3b82f6" strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-        ) : (
-          bands.map(
-            (band, i) =>
-              band.value !== null &&
-              band.value !== undefined && (
-                <rect
-                  key={band.from}
-                  x={band.from * step}
-                  width={Math.max(1, (band.to - band.from + 1) * step - 2)}
-                  y={band.value === false ? HEIGHT - 6 : 8}
-                  height={band.value === false ? 6 : HEIGHT - 8}
-                  fill="#3b82f6"
-                  opacity={band.value === true || i % 2 === 0 ? 0.7 : 0.4}
-                >
-                  <title>{formatValue(band.value)}</title>
-                </rect>
-              ),
-          )
-        )}
-        <line
-          x1={index * step}
-          x2={index * step}
-          y1={-4}
-          y2={HEIGHT}
-          stroke="hsl(var(--foreground))"
-          strokeWidth={1.5}
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
-    </div>
-  );
-}
-
 export function HistoryBar({
   timeline,
   series,
 }: {
   timeline: Timeline;
   /** Ce que trace la courbe : le résultat, ou le nœud sélectionné. */
-  series: { label: string; pick: (frame: HistoryData["frames"][number]) => unknown };
+  series: {
+    label: string;
+    key: string;
+    unit?: string;
+    pick: (frame: HistoryData["frames"][number]) => unknown;
+  };
 }) {
   const { data, index, frame, cursor, hours } = timeline;
   const states = useHass((hass) => hass.states);
   const [draft, setDraft] = useState<string | null>(null);
-  const frames = data?.frames ?? [];
-  const values = frames.map((f) => series.pick(f) ?? null);
+  const points = (data?.frames ?? []).map((f) => ({
+    t: f.t,
+    value: series.pick(f) ?? null,
+    range: f.ranges[series.key],
+  }));
   const time = frame?.t ?? cursor;
-
-  // Flèches du clavier utilisables dès l'ouverture.
-  const slider = useRef<HTMLInputElement>(null);
-  useEffect(() => slider.current?.focus(), [data === null]);
+  const value = frame ? series.pick(frame) : undefined;
+  const unit = series.unit || undefined;
 
   return (
     <section className="flex shrink-0 flex-col gap-2 border-t bg-card px-3 py-2" aria-label="Historique">
@@ -281,7 +221,9 @@ export function HistoryBar({
         </Button>
         <span className="min-w-0 truncate text-xs">
           <span className="text-muted-foreground">{series.label} : </span>
-          <span className="font-mono font-semibold">{frame ? formatValue(series.pick(frame)) : "…"}</span>
+          <span className="font-mono font-semibold">
+            {!frame ? "…" : typeof value === "number" ? formatWithUnit(value, unit) : formatValue(value)}
+          </span>
         </span>
         {timeline.loading && <span className="text-xs text-muted-foreground">Calcul…</span>}
         {!!data?.warnings.length && (
@@ -299,27 +241,7 @@ export function HistoryBar({
       {timeline.error ? (
         <p className="text-xs text-destructive">{timeline.error}</p>
       ) : (
-        <>
-          <Plot values={values} index={index} onSeek={timeline.seek} />
-          <div className="flex items-center gap-2">
-            <span className="w-14 shrink-0" />
-            <input
-              ref={slider}
-              type="range"
-              aria-label="Instant affiché"
-              aria-valuetext={formatTime(time)}
-              className="h-4 min-w-0 flex-1 cursor-pointer accent-primary"
-              min={0}
-              max={Math.max(0, frames.length - 1)}
-              value={index}
-              onChange={(event) => timeline.seek(Number(event.target.value))}
-            />
-          </div>
-          <div className="flex justify-between pl-16 text-[10px] text-muted-foreground">
-            <span>{data && formatTime(data.start)}</span>
-            <span>{data && formatTime(data.end)}</span>
-          </div>
-        </>
+        <Chart points={points} index={index} onSeek={timeline.seek} unit={unit} label={series.label} formatTime={formatTime} />
       )}
 
       {frame && Object.keys(frame.states).length > 0 && (

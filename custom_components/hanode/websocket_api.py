@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import asyncio
 from functools import partial
 import time
 from typing import Any
@@ -164,6 +165,10 @@ def ws_preview(hass, connection, msg) -> None:
 HISTORY_FRAMES = 360
 MAX_HISTORY_SPAN = 31 * 86400
 
+# Dernière lecture du recorder, et rejeu en cours par connexion.
+HISTORY_CACHE = f"{DOMAIN}_history_cache"
+REPLAYS = f"{DOMAIN}_replays"
+
 
 async def _load_history(
     hass: HomeAssistant, entity_ids: list[str], start: float, end: float
@@ -171,6 +176,10 @@ async def _load_history(
     """États enregistrés par le recorder, y compris celui en cours à `start`."""
     if not entity_ids:
         return {}
+    # Retoucher le graphe ne change pas le passé : inutile de relire la même période.
+    cached = hass.data.get(HISTORY_CACHE)
+    if cached and cached[0] == (start, end) and set(entity_ids) <= cached[1]:
+        return {i: cached[2][i] for i in entity_ids if i in cached[2]}
     if "recorder" not in hass.config.components:
         raise engine.GraphError("L'historique de Home Assistant (recorder) n'est pas activé")
     from homeassistant.components.recorder import get_instance, history
@@ -186,7 +195,7 @@ async def _load_history(
             significant_changes_only=False,
         )
     )
-    return {
+    loaded = {
         entity_id: [
             (
                 max(start, state.last_updated.timestamp()),
@@ -198,6 +207,8 @@ async def _load_history(
         ]
         for entity_id, rows in states.items()
     }
+    hass.data[HISTORY_CACHE] = ((start, end), set(entity_ids), loaded)
+    return loaded
 
 
 @websocket_api.require_admin
@@ -209,11 +220,32 @@ async def _load_history(
         vol.Required("end"): vol.Coerce(float),
         # Instant précis à inclure parmi les images.
         vol.Optional("at"): vol.Coerce(float),
+        # Nœuds à recalculer ; les autres sont déjà connus de l'éditeur.
+        vol.Optional("only"): [str],
     }
 )
 @websocket_api.async_response
 async def ws_history(hass, connection, msg) -> None:
-    """Rejoue un brouillon sur une période passée."""
+    """Rejoue un brouillon sur une période passée. Une demande remplace la précédente."""
+    replays: dict[int, asyncio.Task] = hass.data.setdefault(REPLAYS, {})
+    key = id(connection)
+    if previous := replays.get(key):
+        previous.cancel()
+    work = replays[key] = hass.async_create_task(
+        _replay(hass, connection, msg), eager_start=False
+    )
+    try:
+        await work
+    except asyncio.CancelledError:
+        if not work.cancelled():
+            raise
+        connection.send_error(msg["id"], "superseded", "Remplacé par une demande plus récente")
+    finally:
+        if replays.get(key) is work:
+            del replays[key]
+
+
+async def _replay(hass, connection, msg) -> None:
     flow: dict[str, Any] = msg["flow"]
     try:
         _manager(hass)
@@ -223,6 +255,8 @@ async def ws_history(hass, connection, msg) -> None:
         start = msg["start"]
         if not 0 < end - start <= MAX_HISTORY_SPAN:
             raise engine.GraphError("Période invalide (31 jours maximum)")
+        if "only" in msg:
+            graph = engine.subgraph(graph, set(msg["only"]))
         entity_ids = sorted(engine.referenced_entities(graph))
         history = await _load_history(hass, entity_ids, start, end)
 
@@ -255,5 +289,13 @@ async def ws_history(hass, connection, msg) -> None:
         warnings.append("Les templates qui lisent states() utilisent les valeurs actuelles")
     connection.send_result(
         msg["id"],
-        json_safe({"start": start, "end": end, "frames": frames, "warnings": warnings}),
+        json_safe(
+            {
+                "start": start,
+                "end": end,
+                "frames": frames,
+                "warnings": warnings,
+                "nodes": [node["id"] for node in graph["nodes"]],
+            }
+        ),
     )

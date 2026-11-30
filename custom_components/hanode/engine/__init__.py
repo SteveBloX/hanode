@@ -9,6 +9,7 @@ from .graph import (
     referenced_entities,
     result_of,
     run_event,
+    subgraph,
     validate,
 )
 from .simulate import simulate
@@ -36,5 +37,6 @@ __all__ = [
     "result_of",
     "run_event",
     "simulate",
+    "subgraph",
     "validate",
 ]
