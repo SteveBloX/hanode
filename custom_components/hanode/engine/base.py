@@ -56,7 +56,9 @@ def param(
     *,
     options: list[tuple[str, str]] | None = None,
     help: str | None = None,
+    shared: str | None = None,
 ) -> dict[str, Any]:
+    """`shared` : groupe de réglages communs à toutes les cartes, prioritaires sur la carte."""
     return {
         "id": id,
         "label": label,
@@ -64,6 +66,7 @@ def param(
         "default": default,
         "options": [{"value": v, "label": l} for v, l in options] if options else None,
         "help": help,
+        "shared": shared,
     }
 
 
@@ -131,6 +134,8 @@ class EvalContext:
     command_value: Any = None
     state: dict[str, dict] = field(default_factory=dict)
     interval: float = 10.0
+    # Réglages communs : {groupe: {paramètre: valeur}}.
+    shared: dict[str, dict] = field(default_factory=dict)
     wake: float | None = None
 
     def wake_at(self, when: float) -> None:

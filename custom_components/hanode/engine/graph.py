@@ -185,6 +185,8 @@ class Plan:
             inputs = dict(base)
             for handle, source, source_handle in wires:
                 inputs[handle] = outputs.get(source, {}).get(source_handle)
+            if ctx.shared:
+                config = with_shared(definition, config, ctx.shared)
             run = NodeRun(
                 config=config,
                 inputs=inputs,
@@ -208,6 +210,46 @@ class Plan:
             if node_id not in self.node_ids or not ctx.state[node_id]:
                 del ctx.state[node_id]
         return outputs, errors
+
+
+def with_shared(definition, config: dict, shared: dict) -> dict:
+    """Les réglages communs remplacent ceux de la carte quand ils sont renseignés."""
+    common = {
+        item["id"]: shared[item["shared"]][item["id"]]
+        for item in definition.params
+        if item["shared"] and item["id"] in shared.get(item["shared"], {})
+    }
+    return {**config, **common} if common else config
+
+
+def check_shared(group: str, values: dict) -> dict:
+    """Valide des réglages communs reçus de l'éditeur."""
+    kinds = {
+        item["id"]: item["kind"]
+        for definition in NODES.values()
+        for item in definition.params
+        if item["shared"] == group
+    }
+    for key, value in values.items():
+        if key not in kinds:
+            raise GraphError(f"Réglage inconnu : {group}.{key}")
+        wanted = (int, float) if kinds[key] == "number" else str
+        if value is not None and not isinstance(value, wanted):
+            raise GraphError(f"Valeur invalide pour {key}")
+    return values
+
+
+def shared_from_flows(flows: list[dict]) -> dict:
+    """Reprend les réglages saisis dans les cartes avant qu'ils deviennent communs."""
+    shared: dict[str, dict] = {}
+    for flow in flows:
+        for item in flow["graph"]["nodes"]:
+            definition = NODES.get(item["type"])
+            for spec in definition.params if definition else []:
+                value = (item.get("config") or {}).get(spec["id"])
+                if spec["shared"] and value not in (None, ""):
+                    shared.setdefault(spec["shared"], {}).setdefault(spec["id"], value)
+    return shared
 
 
 def evaluate(graph: dict, ctx: EvalContext) -> tuple[dict[str, dict], dict[str, str]]:

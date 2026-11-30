@@ -15,7 +15,7 @@ from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
 from . import engine
-from .const import DEFAULT_INTERVAL
+from .const import DEFAULT_INTERVAL, SHARED_DATA
 
 if TYPE_CHECKING:
     from .entity import HANodeEntity
@@ -58,6 +58,7 @@ def build_context(
         command_value=command_value,
         state=node_state,
         interval=max(1.0, float(flow["options"].get("update_interval") or DEFAULT_INTERVAL)),
+        shared=hass.data.get(SHARED_DATA, {}),
     )
 
 

@@ -21,7 +21,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
 from . import engine
-from .const import DOMAIN, VERSION
+from .const import DOMAIN, SHARED_DATA, VERSION
 from .entity import json_safe
 from .manager import FlowManager
 from .runtime import build_context
@@ -29,7 +29,7 @@ from .runtime import build_context
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_info, ws_list, ws_save, ws_delete, ws_reset, ws_preview, ws_history):
+    for command in (ws_info, ws_list, ws_save, ws_delete, ws_reset, ws_preview, ws_history, ws_settings):
         websocket_api.async_register_command(hass, command)
 
 
@@ -65,8 +65,27 @@ def ws_info(hass, connection, msg) -> None:
                 "button": _values(ButtonDeviceClass),
             },
             "state_classes": _values(SensorStateClass),
+            "shared": hass.data.get(SHARED_DATA, {}),
         },
     )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hanode/settings/save",
+        vol.Required("group"): str,
+        vol.Required("values"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_settings(hass, connection, msg) -> None:
+    try:
+        result = await _manager(hass).async_save_shared(msg["group"], msg["values"])
+    except engine.GraphError as err:
+        _send_error(connection, msg, err)
+        return
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.require_admin

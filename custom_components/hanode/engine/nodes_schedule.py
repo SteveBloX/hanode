@@ -93,6 +93,8 @@ def _read_color(value) -> tuple[str | None, bool | None]:
     inputs=[port("color", "Couleur actuelle", "text")],
     outputs=[
         port("price", "Prix en cours", "number"),
+        port("price_hc", "Prix HC du jour", "number"),
+        port("price_hp", "Prix HP du jour", "number"),
         port("color", "Couleur", "text"),
         port("offpeak", "Heures creuses", "bool"),
         port("period", "Période", "text"),
@@ -101,14 +103,14 @@ def _read_color(value) -> tuple[str | None, bool | None]:
         port("is_red", "Jour rouge", "bool"),
     ],
     params=[
-        param("offpeak_start", "Début des heures creuses", "time", "22:00"),
-        param("offpeak_end", "Fin des heures creuses", "time", "06:00"),
-        param("blue_hc", "Prix bleu HC (€/kWh)", "number"),
-        param("blue_hp", "Prix bleu HP (€/kWh)", "number"),
-        param("white_hc", "Prix blanc HC (€/kWh)", "number"),
-        param("white_hp", "Prix blanc HP (€/kWh)", "number"),
-        param("red_hc", "Prix rouge HC (€/kWh)", "number"),
-        param("red_hp", "Prix rouge HP (€/kWh)", "number"),
+        param("offpeak_start", "Début des heures creuses", "time", "22:00", shared="tempo"),
+        param("offpeak_end", "Fin des heures creuses", "time", "06:00", shared="tempo"),
+        param("blue_hc", "Prix bleu HC (€/kWh)", "number", shared="tempo"),
+        param("blue_hp", "Prix bleu HP (€/kWh)", "number", shared="tempo"),
+        param("white_hc", "Prix blanc HC (€/kWh)", "number", shared="tempo"),
+        param("white_hp", "Prix blanc HP (€/kWh)", "number", shared="tempo"),
+        param("red_hc", "Prix rouge HC (€/kWh)", "number", shared="tempo"),
+        param("red_hp", "Prix rouge HP (€/kWh)", "number", shared="tempo"),
     ],
 )
 def _tempo(ctx, run):
@@ -121,12 +123,12 @@ def _tempo(ctx, run):
             _minutes(run.config["offpeak_end"]),
         )
         _wake_next_minute(ctx)
-    price = None
-    if color:
-        price = to_number(run.config[f"{color}_{'hc' if offpeak else 'hp'}"])
+    hc, hp = (to_number(run.config[f"{color}_{p}"]) if color else None for p in ("hc", "hp"))
     name = COLORS.get(color)
     return {
-        "price": price,
+        "price": hc if offpeak else hp,
+        "price_hc": hc,
+        "price_hp": hp,
         "color": name,
         "offpeak": offpeak,
         "period": f"{'HC' if offpeak else 'HP'} {name}" if name else None,

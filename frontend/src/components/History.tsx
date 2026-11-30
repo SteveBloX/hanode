@@ -25,7 +25,7 @@ interface Query {
 }
 
 /** `flow` est relu à chaque demande ; `logicKey` signale que le graphe a changé. */
-export function useTimeline(flow: () => Flow, logicKey: string) {
+export function useTimeline(flow: () => Flow, logicKey: string, version = 0) {
   const [query, setQuery] = useState<Query | null>(null);
   const [data, setData] = useState<HistoryData | null>(null);
   const [cursor, setCursor] = useState(0);
@@ -41,7 +41,8 @@ export function useTimeline(flow: () => Flow, logicKey: string) {
     const timer = setTimeout(async () => {
       const { id, platform, options, graph } = flow();
       const nodes = signatures(graph);
-      const optionsKey = JSON.stringify(options);
+      // Un changement des réglages communs impose de tout recalculer.
+      const optionsKey = JSON.stringify([options, version]);
       const last = computed.current;
       const same = last && last.query === query && last.options === optionsKey ? last : null;
       const only = same ? affectedNodes(graph, same.nodes, nodes) : null;

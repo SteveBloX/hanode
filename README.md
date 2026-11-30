@@ -24,7 +24,7 @@ Créez des entités Home Assistant avec un **éditeur visuel à nœuds** : comme
 | Maths | Addition, soustraction, multiplication, division, modulo, puissance, pourcentage, fonctions (abs, racine, log, trigonométrie…), arrondi, bornes, changement d'échelle |
 | Agrégation | Somme, moyenne, médiane, minimum, maximum, étendue, écart type, comptages |
 | Temps et signal | **Intégrale**, **dérivée**, fenêtre glissante, lissage, dernière variation, compteur, durée d'activité, retards, hystérésis, mémoire, échantillonnage |
-| Horaires et tarifs | Plage horaire (jours de la semaine, passage de minuit), **Tempo EDF** (couleur, heures creuses, prix en cours) |
+| Horaires et tarifs | Plage horaire (jours de la semaine, passage de minuit), **Tempo EDF** (couleur, heures creuses, prix en cours, prix HC et HP du jour) |
 | Logique | Comparaisons, entre deux bornes, ET, OU, OU exclusif, NON, si/alors/sinon, correspondance, valeur de secours |
 | Texte | Conversions, composition de texte, transformations, recherche, expression Jinja |
 | Déclencheurs et actions | Allumage, extinction, appui, choix d'une valeur → appel d'action, condition, attente |
@@ -61,7 +61,7 @@ L'unité réglée sur l'entité s'affiche avec le résultat ; les durées sont d
 
 ### Tempo EDF
 
-Branchez sur « Couleur actuelle » l'entité de votre intégration ou de votre compteur qui donne la couleur **en cours** (celle qui change à 6 h) : « Bleu », « Blanc », « Rouge » ou un code Linky (`HPJB`, `HCJR`…). Saisissez les six prix de votre contrat.
+Branchez sur « Couleur actuelle » l'entité de votre intégration ou de votre compteur qui donne la couleur **en cours** (celle qui change à 6 h) : « Bleu », « Blanc », « Rouge » ou un code Linky (`HPJB`, `HCJR`…). Saisissez les six prix de votre contrat : les prix et les heures creuses sont communs à toutes les cartes Tempo, de toutes les entités, et enregistrés dès la saisie (sans « Enregistrer »). Les sorties « Prix HC du jour » et « Prix HP du jour » donnent les deux tarifs de la couleur en cours.
 
 Coût du jour : `puissance (W) × prix ÷ 1000`, puis « Intégrale » en base « par heure », remise à zéro chaque jour.
 

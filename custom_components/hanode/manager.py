@@ -22,6 +22,8 @@ from .const import (
     DOMAIN,
     FLOWS_KEY,
     SAVE_INTERVAL_MINUTES,
+    SHARED_DATA,
+    SHARED_KEY,
     STATE_KEY,
     STORAGE_VERSION,
 )
@@ -100,6 +102,7 @@ class FlowManager:
         self.entry_id = entry_id
         self._flow_store: Store[dict] = Store(hass, STORAGE_VERSION, FLOWS_KEY)
         self._state_store: Store[dict] = Store(hass, STORAGE_VERSION, STATE_KEY)
+        self._shared_store: Store[dict] = Store(hass, STORAGE_VERSION, SHARED_KEY)
         self.runtimes: dict[str, FlowRuntime] = {}
         self._adders: dict[str, Callable] = {}
         self._factories: dict[str, Callable] = {}
@@ -108,6 +111,10 @@ class FlowManager:
     async def async_load(self) -> None:
         flows = (await self._flow_store.async_load() or {}).get("flows", [])
         memory = await self._state_store.async_load() or {}
+        shared = await self._shared_store.async_load()
+        if shared is None:
+            shared = engine.shared_from_flows(flows)
+        self.hass.data[SHARED_DATA] = shared
         for flow in flows:
             self.runtimes[flow["id"]] = FlowRuntime(self.hass, flow, memory.get(flow["id"]))
         self._unsubs.append(
@@ -189,6 +196,16 @@ class FlowManager:
             if entity_id := self.entity_id(flow):
                 er.async_get(self.hass).async_update_entity(entity_id, original_name=flow["name"])
         return self.describe(flow["id"])
+
+    async def async_save_shared(self, group: str, values: dict) -> dict:
+        """Modifie des réglages communs et recalcule les entités."""
+        shared = dict(self.hass.data.get(SHARED_DATA, {}))
+        shared[group] = {**shared.get(group, {}), **engine.check_shared(group, values)}
+        self.hass.data[SHARED_DATA] = shared
+        await self._shared_store.async_save(shared)
+        for runtime in self.runtimes.values():
+            runtime.refresh()
+        return shared
 
     async def async_delete_flow(self, flow_id: str) -> None:
         runtime = self.runtimes.get(flow_id)

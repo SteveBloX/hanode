@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { callWS, CATEGORY_COLORS, cn, downloadJson, errorText, PLATFORMS, shortState, TYPE_COLORS, uid, useHass } from "../lib";
-import type { Flow, Graph, GraphNode, Info, NodeDef, PastState, PortType, Preview } from "../types";
+import type { Flow, Graph, GraphNode, Info, NodeDef, PastState, PortType, Preview, Shared } from "../types";
 import { Badge, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Tooltip } from "../ui";
 import { defaultConfig, EditorContext, FlowNode, type HNode } from "./FlowNode";
 import { formatTime, HistoryBar, useTimeline } from "./History";
@@ -87,6 +87,10 @@ function sourceType(defs: Record<string, NodeDef>, nodes: HNode[], nodeId: strin
 
 export interface EditorProps {
   info: Info;
+  shared: Shared;
+  /** Augmente à chaque enregistrement des réglages communs. */
+  sharedVersion: number;
+  onShared: (group: string, key: string, value: unknown) => void;
   /** Brouillon en cours (survit au changement d'entité). */
   flow: Flow;
   dirty: boolean;
@@ -143,7 +147,7 @@ function EditorInner(props: EditorProps) {
   }, []);
 
   // La position des nœuds ne change pas le résultat.
-  const logicKey = JSON.stringify([graph.nodes.map((n) => [n.id, n.type, n.config]), graph.edges, flow.options]);
+  const logicKey = JSON.stringify([graph.nodes.map((n) => [n.id, n.type, n.config]), graph.edges, flow.options, props.sharedVersion]);
   useEffect(() => {
     const timer = setTimeout(refreshPreview, 200);
     return () => clearTimeout(timer);
@@ -155,7 +159,7 @@ function EditorInner(props: EditorProps) {
   }, []);
 
   // --- Retour dans le temps ----------------------------------------------------
-  const timeline = useTimeline(() => latest.current, logicKey);
+  const timeline = useTimeline(() => latest.current, logicKey, props.sharedVersion);
   const frame = timeline.frame;
   // Dans le passé, les nœuds montrent les valeurs de l'instant choisi.
   const shown = useMemo<Preview | null>(
@@ -386,7 +390,10 @@ function EditorInner(props: EditorProps) {
   const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
   // Seuls les capteurs et les nombres portent une unité.
   const unit = flow.platform === "sensor" || flow.platform === "number" ? flow.options.unit_of_measurement : null;
-  const context = useMemo(() => ({ defs, preview: shown, duplicate, unit }), [defs, shown, duplicate, unit]);
+  const context = useMemo(
+    () => ({ defs, preview: shown, duplicate, unit, shared: props.shared, setShared: props.onShared }),
+    [defs, shown, duplicate, unit, props.shared],
+  );
 
   const styledEdges = useMemo(
     () =>

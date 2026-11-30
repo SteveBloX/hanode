@@ -29,7 +29,11 @@ export interface Param {
   default: any;
   options: { value: string; label: string }[] | null;
   help: string | null;
+  /** Groupe de réglages communs à toutes les cartes. */
+  shared: string | null;
 }
+
+export type Shared = Record<string, Record<string, any>>;
 
 export interface NodeDef {
   type: string;
@@ -48,6 +52,7 @@ export interface Info {
   catalog: { categories: { id: string; label: string }[]; nodes: NodeDef[] };
   device_classes: Record<string, string[]>;
   state_classes: string[];
+  shared: Shared;
 }
 
 export interface GraphNode {

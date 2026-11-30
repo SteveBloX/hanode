@@ -10,7 +10,7 @@ import {
 import { AlertTriangle, Copy, Plus, X } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { CATEGORY_COLORS, cn, formatValue, isDuration, TYPE_COLORS, useHass, withUnit } from "../lib";
-import type { NodeDef, Param, Port, PortType, Preview } from "../types";
+import type { NodeDef, Param, Port, PortType, Preview, Shared } from "../types";
 import { Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
 import { NodeIcon } from "./NodeIcon";
 import { AttributePicker, EntitiesPicker, EntityPicker, ServicePicker } from "./pickers";
@@ -23,7 +23,9 @@ export const EditorContext = createContext<{
   duplicate: (id: string) => void;
   /** Unité réglée sur l'entité, affichée avec le résultat. */
   unit?: string | null;
-}>({ defs: {}, preview: null, duplicate: () => {} });
+  shared: Shared;
+  setShared: (group: string, key: string, value: any) => void;
+}>({ defs: {}, preview: null, duplicate: () => {}, shared: {}, setShared: () => {} });
 
 export const defaultConfig = (def: NodeDef): Record<string, any> => ({
   ...Object.fromEntries(def.params.map((p) => [p.id, structuredClone(p.default)])),
@@ -360,7 +362,7 @@ function ParamControl(props: ParamProps) {
 const letter = (index: number) => (index < 26 ? String.fromCharCode(65 + index) : `${index + 1}`);
 
 function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
-  const { defs, preview, duplicate, unit } = useContext(EditorContext);
+  const { defs, preview, duplicate, unit, shared, setShared } = useContext(EditorContext);
   const { updateNodeData, deleteElements } = useReactFlow();
   const updateInternals = useUpdateNodeInternals();
   const connectedKey = useStore((state) =>
@@ -460,13 +462,28 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
         ))}
         {def.params.length > 0 && (
           <div className="flex flex-col gap-2 px-3 py-1">
-            {def.params.map((param) => (
-              <div key={param.id} className="flex flex-col gap-1">
-                <span className="text-[11px] font-medium text-muted-foreground">{param.label}</span>
-                <ParamControl nodeId={id} param={param} config={config} set={set} connected={connected} />
-                {param.help && <span className="text-[11px] text-muted-foreground">{param.help}</span>}
-              </div>
-            ))}
+            {def.params.map((param, index) => {
+              const group = param.shared;
+              const common = group ? shared[group] : undefined;
+              return (
+                <div key={param.id} className="flex flex-col gap-1">
+                  {group && def.params.findIndex((p) => p.shared === group) === index && (
+                    <span className="rounded-sm bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+                      Réglages communs à toutes les cartes « {def.label} », enregistrés immédiatement.
+                    </span>
+                  )}
+                  <span className="text-[11px] font-medium text-muted-foreground">{param.label}</span>
+                  <ParamControl
+                    nodeId={id}
+                    param={param}
+                    config={common && param.id in common ? { ...config, [param.id]: common[param.id] } : config}
+                    set={group ? (key, value) => setShared(group, key, value) : set}
+                    connected={connected}
+                  />
+                  {param.help && <span className="text-[11px] text-muted-foreground">{param.help}</span>}
+                </div>
+              );
+            })}
           </div>
         )}
         {def.outputs.length > 0 && data.type !== "output" && (

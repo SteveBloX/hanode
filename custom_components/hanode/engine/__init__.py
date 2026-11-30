@@ -11,11 +11,13 @@ from . import (  # noqa: F401 - enregistrement
 from .base import CATEGORIES, COMMANDABLE, NODES, PLATFORMS, EvalContext, StateInfo
 from .graph import (
     GraphError,
+    check_shared,
     evaluate,
     persistent_state,
     referenced_entities,
     result_of,
     run_event,
+    shared_from_flows,
     subgraph,
     validate,
 )
@@ -38,11 +40,13 @@ __all__ = [
     "GraphError",
     "StateInfo",
     "catalog",
+    "check_shared",
     "evaluate",
     "persistent_state",
     "referenced_entities",
     "result_of",
     "run_event",
+    "shared_from_flows",
     "simulate",
     "subgraph",
     "validate",

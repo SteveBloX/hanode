@@ -351,9 +351,27 @@ def test_tempo():
 
     midday = tempo("Rouge 🔴")
     assert (midday["price"], midday["period"], midday["is_red"]) == (6, "HP Rouge", True)
+    assert (midday["price_hc"], midday["price_hp"]) == (5, 6)
     assert tempo("blue", 11 * 3600)["price"] == 1
     # Le code du compteur impose la période, quelle que soit l'heure.
     assert tempo("HCJW")["period"] == "HC Blanc"
     assert tempo("HP BLEU", 11 * 3600)["price"] == 2
     unknown = tempo("inconnu")
     assert unknown["price"] is None and unknown["color"] is None and unknown["is_red"] is None
+
+
+def test_shared_settings():
+    def evaluate(graph, shared):
+        ctx = engine.EvalContext(now=START.timestamp(), local_now=START, get_state=lambda _: None, shared=shared)
+        return engine.evaluate(graph, ctx)
+
+    graph = {"nodes": [n("c", "text_constant", value="Bleu"), n("t", "tempo", blue_hc=1, blue_hp=2)],
+             "edges": [e("c", "t", "color", "value")]}
+    assert engine.shared_from_flows([{"graph": graph}])["tempo"] == {"blue_hc": 1, "blue_hp": 2}
+    # Les réglages communs priment ; le reste vient de la carte.
+    outputs = evaluate(graph, {"tempo": {"blue_hp": 7}})[0]["t"]
+    assert (outputs["price_hc"], outputs["price_hp"]) == (1, 7)
+    with pytest.raises(engine.GraphError):
+        engine.check_shared("tempo", {"inconnu": 1})
+    with pytest.raises(engine.GraphError):
+        engine.check_shared("tempo", {"blue_hc": "cher"})

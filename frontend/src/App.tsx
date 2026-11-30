@@ -2,7 +2,7 @@ import { Menu, Plus, Search, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Editor, snapshot } from "./components/Editor";
 import { callWS, cn, errorText, PLATFORMS, shortState, uid, useHass } from "./lib";
-import type { Flow, Graph, Info, Platform } from "./types";
+import type { Flow, Graph, Info, Platform, Shared } from "./types";
 import { Badge, Button, Dialog, Field, Input, TooltipProvider } from "./ui";
 
 const node = (id: string, type: string, x: number, y: number) => ({ id, type, position: { x, y }, config: {} });
@@ -203,6 +203,10 @@ function FlowList({
 
 export function App({ narrow, onMenu }: { narrow: boolean; onMenu: () => void }) {
   const [info, setInfo] = useState<Info | null>(null);
+  const [shared, setSharedValues] = useState<Shared>({});
+  const [sharedVersion, setSharedVersion] = useState(0);
+  /** Réglages communs en attente d'envoi, par groupe. */
+  const pending = useRef<Record<string, { values: Record<string, unknown>; timer?: ReturnType<typeof setTimeout> }>>({});
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -233,6 +237,7 @@ export function App({ narrow, onMenu }: { narrow: boolean; onMenu: () => void })
           callWS<Flow[]>({ type: "hanode/flows/list" }),
         ]);
         setInfo(info);
+        setSharedValues(info.shared);
         setDrafts(flows.map(fromServer));
         setSelected(flows[0]?.id ?? null);
       } catch (error) {
@@ -249,6 +254,23 @@ export function App({ narrow, onMenu }: { narrow: boolean; onMenu: () => void })
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [anyDirty]);
+
+  const setShared = (group: string, key: string, value: unknown) => {
+    setSharedValues((all) => ({ ...all, [group]: { ...all[group], [key]: value } }));
+    const wait = (pending.current[group] ??= { values: {} });
+    wait.values[key] = value;
+    clearTimeout(wait.timer);
+    wait.timer = setTimeout(async () => {
+      const values = wait.values;
+      wait.values = {};
+      try {
+        await callWS({ type: "hanode/settings/save", group, values });
+        setSharedVersion((v) => v + 1);
+      } catch (error) {
+        notify(errorText(error), true);
+      }
+    }, 400);
+  };
 
   const current = drafts.find((d) => d.key === selected) ?? null;
 
@@ -354,6 +376,9 @@ export function App({ narrow, onMenu }: { narrow: boolean; onMenu: () => void })
           <Editor
             key={`${current.key}-${revision}`}
             info={info}
+            shared={shared}
+            sharedVersion={sharedVersion}
+            onShared={setShared}
             flow={current.flow}
             dirty={isDirty(current)}
             saving={saving}
