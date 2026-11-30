@@ -1,0 +1,83 @@
+"""Rejoue un graphe sur une période passée, sans exécuter d'actions."""
+
+from __future__ import annotations
+
+import asyncio
+from bisect import bisect_right
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from .base import EvalContext, StateInfo
+from .graph import evaluate, referenced_entities, result_of
+
+# Résolution maximale : au plus ~20 000 évaluations par rejeu.
+MAX_STEPS = 20000
+YIELD_EVERY = 200
+
+History = dict[str, list[tuple[float, StateInfo]]]
+MakeContext = Callable[[float, Callable[[str], "StateInfo | None"], dict, Any], EvalContext]
+
+
+async def simulate(
+    graph: dict,
+    history: History,
+    start: float,
+    end: float,
+    frame_times: Iterable[float],
+    make_context: MakeContext,
+) -> list[dict]:
+    """Retourne une image (valeurs des nœuds et des entités) à chaque instant demandé.
+
+    `history` donne, par entité, ses états triés par instant. Les nœuds à mémoire
+    repartent de zéro à `start`.
+    """
+    times = {entity_id: [when for when, _ in rows] for entity_id, rows in history.items()}
+    changes = sorted({when for rows in times.values() for when in rows if start < when <= end})
+    frames_due = sorted({t for t in frame_times if start <= t <= end})
+    watched = sorted(referenced_entities(graph))
+    min_step = max((end - start) / MAX_STEPS, 0.2)
+
+    def state_at(entity_id: str, now: float) -> StateInfo | None:
+        index = bisect_right(times.get(entity_id, []), now)
+        return history[entity_id][index - 1][1] if index else None
+
+    memory: dict = {}
+    current: Any = None
+    frames: list[dict] = []
+    now = start
+    steps = 0
+    next_frame = 0
+    while True:
+        ctx = make_context(now, lambda entity_id: state_at(entity_id, now), memory, current)
+        outputs, errors = evaluate(graph, ctx)
+        result = result_of(graph, outputs)
+        if result and result["has_value"] and result.get("value") is not None:
+            current = result["value"]
+
+        while next_frame < len(frames_due) and frames_due[next_frame] <= now:
+            states = {}
+            for entity_id in watched:
+                info = state_at(entity_id, now)
+                if info is not None:
+                    states[entity_id] = {
+                        "state": info.state,
+                        "unit": info.attributes.get("unit_of_measurement"),
+                    }
+            frames.append(
+                {"t": now, "outputs": outputs, "errors": errors, "result": result, "states": states}
+            )
+            next_frame += 1
+        if next_frame >= len(frames_due):
+            return frames
+
+        # Prochain instant utile : changement d'état, réveil demandé ou image.
+        candidates = [t for t in (ctx.wake,) if t is not None]
+        index = bisect_right(changes, now)
+        if index < len(changes):
+            candidates.append(changes[index])
+        step = max(min(candidates), now + min_step) if candidates else frames_due[next_frame]
+        now = min(step, frames_due[next_frame])
+
+        steps += 1
+        if steps % YIELD_EVERY == 0:
+            await asyncio.sleep(0)

@@ -166,6 +166,13 @@ def evaluate(graph: dict, ctx: EvalContext) -> tuple[dict[str, dict], dict[str, 
             else:
                 inputs[edge["targetHandle"]] = value
                 connected.add(edge["targetHandle"])
+        if definition.variadic:
+            # Une entrée libre peut porter une valeur saisie directement.
+            wired = {index for index, _ in variadic}
+            for key, raw in (node.get("config") or {}).items():
+                match = VARIADIC_HANDLE.match(key)
+                if match and int(match.group(1)) not in wired and raw not in (None, ""):
+                    variadic.append((int(match.group(1)), parse_literal(raw)))
         run = NodeRun(
             config=config,
             inputs=inputs,

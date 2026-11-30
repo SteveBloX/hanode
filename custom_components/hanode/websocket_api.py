@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+from functools import partial
+import time
 from typing import Any
 
 import voluptuous as vol
@@ -15,6 +17,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.components.switch import SwitchDeviceClass
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import dt as dt_util
 
 from . import engine
 from .const import DOMAIN, VERSION
@@ -25,7 +28,7 @@ from .runtime import build_context
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_info, ws_list, ws_save, ws_delete, ws_reset, ws_preview):
+    for command in (ws_info, ws_list, ws_save, ws_delete, ws_reset, ws_preview, ws_history):
         websocket_api.async_register_command(hass, command)
 
 
@@ -156,4 +159,101 @@ def ws_preview(hass, connection, msg) -> None:
                 "runtime_errors": runtime.errors if runtime else {},
             }
         ),
+    )
+
+HISTORY_FRAMES = 360
+MAX_HISTORY_SPAN = 31 * 86400
+
+
+async def _load_history(
+    hass: HomeAssistant, entity_ids: list[str], start: float, end: float
+) -> dict[str, list[tuple[float, engine.StateInfo]]]:
+    """États enregistrés par le recorder, y compris celui en cours à `start`."""
+    if not entity_ids:
+        return {}
+    if "recorder" not in hass.config.components:
+        raise engine.GraphError("L'historique de Home Assistant (recorder) n'est pas activé")
+    from homeassistant.components.recorder import get_instance, history
+
+    states = await get_instance(hass).async_add_executor_job(
+        partial(
+            history.get_significant_states,
+            hass,
+            dt_util.utc_from_timestamp(start),
+            dt_util.utc_from_timestamp(end),
+            entity_ids,
+            include_start_time_state=True,
+            significant_changes_only=False,
+        )
+    )
+    return {
+        entity_id: [
+            (
+                max(start, state.last_updated.timestamp()),
+                engine.StateInfo(
+                    state.state, dict(state.attributes), state.last_changed.timestamp()
+                ),
+            )
+            for state in rows
+        ]
+        for entity_id, rows in states.items()
+    }
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hanode/history",
+        vol.Required("flow"): dict,
+        vol.Required("start"): vol.Coerce(float),
+        vol.Required("end"): vol.Coerce(float),
+        # Instant précis à inclure parmi les images.
+        vol.Optional("at"): vol.Coerce(float),
+    }
+)
+@websocket_api.async_response
+async def ws_history(hass, connection, msg) -> None:
+    """Rejoue un brouillon sur une période passée."""
+    flow: dict[str, Any] = msg["flow"]
+    try:
+        _manager(hass)
+        graph = flow.get("graph") or {"nodes": [], "edges": []}
+        engine.validate(graph, flow.get("platform"), strict=False)
+        end = min(msg["end"], time.time())
+        start = msg["start"]
+        if not 0 < end - start <= MAX_HISTORY_SPAN:
+            raise engine.GraphError("Période invalide (31 jours maximum)")
+        entity_ids = sorted(engine.referenced_entities(graph))
+        history = await _load_history(hass, entity_ids, start, end)
+
+        step = (end - start) / (HISTORY_FRAMES - 1)
+        frame_times = [start + index * step for index in range(HISTORY_FRAMES - 1)] + [end]
+        if "at" in msg:
+            frame_times.append(msg["at"])
+        template_entities: set[str] = set()
+
+        def make_context(now, get_state, state, current):
+            ctx = build_context(
+                hass,
+                {"options": flow.get("options") or {}},
+                state,
+                current,
+                seen_entities=template_entities,
+            )
+            ctx.now = now
+            ctx.local_now = dt_util.as_local(dt_util.utc_from_timestamp(now))
+            ctx.get_state = get_state
+            return ctx
+
+        frames = await engine.simulate(graph, history, start, end, frame_times, make_context)
+    except (engine.GraphError, KeyError, TypeError, ValueError) as err:
+        _send_error(connection, msg, err)
+        return
+
+    warnings = [f"Aucun historique pour {i}" for i in entity_ids if not history.get(i)]
+    if template_entities:
+        warnings.append("Les templates qui lisent states() utilisent les valeurs actuelles")
+    connection.send_result(
+        msg["id"],
+        json_safe({"start": start, "end": end, "frames": frames, "warnings": warnings}),
     )

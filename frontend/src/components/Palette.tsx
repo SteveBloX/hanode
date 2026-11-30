@@ -1,11 +1,51 @@
 import { Search } from "lucide-react";
-import { useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { cn } from "../lib";
 import type { Info, NodeDef } from "../types";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, Dialog, Input, Tooltip } from "../ui";
 import { NodeIcon } from "./NodeIcon";
 
-export const DRAG_TYPE = "application/hanode-node";
+const DRAG_THRESHOLD = 5;
+
+/** Glisser maison : le glisser natif échoue au tactile et sur certains navigateurs. */
+function useDrag(onDrop: (type: string, x: number, y: number) => void) {
+  const [ghost, setGhost] = useState<{ def: NodeDef; x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  const cleanup = useRef<() => void>();
+  useEffect(() => () => cleanup.current?.(), []);
+
+  const start = (def: NodeDef, down: ReactPointerEvent) => {
+    if (down.button !== 0) return;
+    cleanup.current?.();
+    dragged.current = false;
+    // Évite la sélection de texte pendant le glisser à la souris.
+    if (down.pointerType === "mouse") down.preventDefault();
+    const move = (event: PointerEvent) => {
+      if (!dragged.current && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < DRAG_THRESHOLD) return;
+      dragged.current = true;
+      setGhost({ def, x: event.clientX, y: event.clientY });
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", stop);
+      setGhost(null);
+    };
+    const up = (event: PointerEvent) => {
+      stop();
+      if (dragged.current) onDrop(def.type, event.clientX, event.clientY);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", stop);
+    cleanup.current = stop;
+  };
+
+  /** Le clic qui suit un glisser ne doit pas ajouter un second nœud. */
+  const wasDragged = (clicks: number) => clicks > 0 && dragged.current;
+
+  return { ghost, start, wasDragged };
+}
 
 const matches = (def: NodeDef, query: string) =>
   `${def.label} ${def.description} ${def.type}`.toLowerCase().includes(query.toLowerCase());
@@ -15,14 +55,17 @@ export function Palette({
   info,
   nodes,
   onAdd,
+  onDrop,
   className,
 }: {
   info: Info;
   nodes: NodeDef[];
   onAdd: (type: string) => void;
+  onDrop: (type: string, x: number, y: number) => void;
   className?: string;
 }) {
   const [query, setQuery] = useState("");
+  const drag = useDrag(onDrop);
   return (
     <aside className={cn("flex w-52 shrink-0 flex-col border-r bg-background", className)}>
       <div className="relative border-b p-2">
@@ -42,13 +85,9 @@ export function Palette({
                 <Tooltip key={def.type} label={def.description}>
                   <button
                     type="button"
-                    draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData(DRAG_TYPE, def.type);
-                      event.dataTransfer.effectAllowed = "copy";
-                    }}
-                    onClick={() => onAdd(def.type)}
-                    className="flex w-full cursor-grab items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] hover:bg-accent"
+                    onPointerDown={(event) => drag.start(def, event)}
+                    onClick={(event) => !drag.wasDragged(event.detail) && onAdd(def.type)}
+                    className="flex w-full cursor-grab touch-pan-y select-none items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] hover:bg-accent"
                   >
                     <NodeIcon type={def.type} category={def.category} />
                     <span className="truncate">{def.label}</span>
@@ -59,6 +98,15 @@ export function Palette({
           );
         })}
       </div>
+      {drag.ghost && (
+        <div
+          className="pointer-events-none fixed z-50 flex items-center gap-2 rounded-md border bg-popover px-2 py-1.5 text-[13px] shadow-lg"
+          style={{ left: drag.ghost.x + 8, top: drag.ghost.y + 8 }}
+        >
+          <NodeIcon type={drag.ghost.def.type} category={drag.ghost.def.category} />
+          {drag.ghost.def.label}
+        </div>
+      )}
     </aside>
   );
 }

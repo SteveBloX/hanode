@@ -11,6 +11,7 @@ from .graph import (
     run_event,
     validate,
 )
+from .simulate import simulate
 
 
 def catalog() -> dict:
@@ -34,5 +35,6 @@ __all__ = [
     "referenced_entities",
     "result_of",
     "run_event",
+    "simulate",
     "validate",
 ]

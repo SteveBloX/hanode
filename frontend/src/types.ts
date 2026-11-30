@@ -99,6 +99,26 @@ export interface Flow {
   action_error?: string | null;
 }
 
+export interface HistoryFrame {
+  t: number;
+  outputs: Preview["outputs"];
+  errors: Preview["errors"];
+  result: Preview["result"];
+  states: Record<string, PastState>;
+}
+
+export interface PastState {
+  state: string;
+  unit: string | null;
+}
+
+export interface HistoryData {
+  start: number;
+  end: number;
+  frames: HistoryFrame[];
+  warnings: string[];
+}
+
 export interface Preview {
   outputs: Record<string, Record<string, any>>;
   errors: Record<string, string>;

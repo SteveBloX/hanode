@@ -251,3 +251,45 @@ def test_every_node_evaluates_with_defaults():
     for type_, definition in engine.NODES.items():
         outputs, errors, _ = run({"nodes": [n("x", type_)], "edges": []})
         assert "x" not in errors or type_ in ("jinja", "divide", "map_range"), (type_, errors)
+
+def test_variadic_constants():
+    graph = {
+        "nodes": [
+            n("s", "entity", entity_id="a.a"),
+            n("add", "add", in0=99, in1=5, in3="2,5"),
+            n("f", "format", in0="chaud", template="{a}"),
+        ],
+        "edges": [e("s", "add", "in0", "value")],
+    }
+    outputs, errors, _ = run(graph, {"a.a": 10})
+    assert not errors
+    # La valeur saisie est ignorée quand l'entrée est branchée.
+    assert outputs["add"]["result"] == 17.5
+    assert outputs["f"]["result"] == "chaud"
+
+
+def test_simulate_replays_history():
+    graph = {
+        "nodes": [n("s", "entity", entity_id="sensor.p"), n("i", "integral"), n("o", "output")],
+        "edges": [e("s", "i", "x", "value"), e("i", "o", "value")],
+    }
+    t0 = START.timestamp()
+    history = {
+        "sensor.p": [
+            (t0, engine.StateInfo("1000", {}, t0)),
+            (t0 + 1800, engine.StateInfo("0", {}, t0 + 1800)),
+        ]
+    }
+
+    def make_context(now, get_state, state, current):
+        when = datetime.fromtimestamp(now, timezone.utc)
+        return engine.EvalContext(
+            now=now, local_now=when, get_state=get_state, state=state, current_value=current
+        )
+
+    times = [t0, t0 + 900, t0 + 1800, t0 + 3600]
+    frames = asyncio.run(engine.simulate(graph, history, t0, t0 + 3600, times, make_context))
+    assert [f["t"] for f in frames] == times
+    assert [f["result"]["value"] for f in frames] == [0, 250, 500, 500]
+    assert frames[1]["states"]["sensor.p"]["state"] == "1000"
+    assert frames[2]["states"]["sensor.p"]["state"] == "0"

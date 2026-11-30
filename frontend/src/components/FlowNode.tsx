@@ -48,26 +48,46 @@ function InputRow({
   value,
   onChange,
   label,
+  literal,
 }: {
   port: Pick<Port, "id" | "type" | "default" | "optional">;
+  /** Entrée libre : une valeur peut être saisie à la place d'un lien. */
+  literal?: boolean;
   connected: boolean;
   value: any;
   onChange?: (value: any) => void;
   label: string;
 }) {
-  const editable = !connected && port.default !== null && port.default !== undefined && onChange;
+  const editable = !connected && onChange && (literal || (port.default !== null && port.default !== undefined));
   return (
     <div className="relative flex min-h-7 items-center gap-2 px-3">
       <PortHandle id={port.id} type={port.type} side="in" />
       <span className={cn("shrink-0 text-xs", port.optional && "text-muted-foreground")}>{label}</span>
       {editable &&
         (port.type === "number" ? (
-          <NumberInput className={cn(compactInput, "ml-auto w-24 text-right")} value={value} onChange={onChange} />
+          <NumberInput
+            className={cn(compactInput, "ml-auto w-24 text-right")}
+            placeholder={literal ? "valeur" : undefined}
+            value={value}
+            onChange={(next) => onChange(next ?? undefined)}
+          />
+        ) : literal && port.type === "bool" ? (
+          <Select
+            className="nodrag ml-auto h-7 w-24 px-2 text-xs"
+            value={value ?? ""}
+            onChange={(next) => onChange(next || undefined)}
+            options={[
+              { value: "", label: "—" },
+              { value: "true", label: "vrai" },
+              { value: "false", label: "faux" },
+            ]}
+          />
         ) : (
           <Input
             className={cn(compactInput, "ml-auto w-28")}
+            placeholder={literal ? "valeur" : undefined}
             value={value ?? ""}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => onChange(literal ? event.target.value || undefined : event.target.value)}
           />
         ))}
     </div>
@@ -322,8 +342,9 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
   const def = defs[data.type];
   const config = def ? { ...defaultConfig(def), ...data.config } : data.config;
 
-  // Entrées libres : toutes celles qui sont branchées plus une vide.
-  const used = [...connected].map((h) => /^in(\d+)$/.exec(h)?.[1]).filter(Boolean).map(Number);
+  // Entrées libres : toutes celles qui sont utilisées (lien ou valeur) plus une vide.
+  const typed = Object.keys(config).filter((key) => config[key] !== undefined && config[key] !== "");
+  const used = [...connected, ...typed].map((h) => /^in(\d+)$/.exec(h)?.[1]).filter(Boolean).map(Number);
   const variadicCount = def?.variadic ? Math.max(2, (used.length ? Math.max(...used) + 1 : 0) + 1) : 0;
 
   const handlesKey = `${variadicCount}|${JSON.stringify(config.attributes)}|${JSON.stringify(config.data?.map?.((r: any) => r.key))}`;
@@ -400,7 +421,9 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
             port={{ id: `in${index}`, type: def.variadic!, default: null, optional: !connected.has(`in${index}`) }}
             connected={connected.has(`in${index}`)}
             label={letter(index)}
-            value={null}
+            literal
+            value={config[`in${index}`]}
+            onChange={(value) => set(`in${index}`, value)}
           />
         ))}
         {def.params.length > 0 && (

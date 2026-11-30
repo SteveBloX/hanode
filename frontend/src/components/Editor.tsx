@@ -27,13 +27,16 @@ import {
   Undo2,
   Upload,
   Copy,
+  History,
 } from "lucide-react";
-import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { callWS, CATEGORY_COLORS, cn, downloadJson, errorText, PLATFORMS, shortState, TYPE_COLORS, uid, useHass } from "../lib";
 import type { Flow, Graph, GraphNode, Info, NodeDef, PortType, Preview } from "../types";
 import { Badge, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Tooltip } from "../ui";
 import { defaultConfig, EditorContext, FlowNode, type HNode } from "./FlowNode";
-import { DRAG_TYPE, NodeSearch, Palette } from "./Palette";
+import { formatTime, HistoryBar, useTimeline } from "./History";
+import { PastStates } from "./pickers";
+import { NodeSearch, Palette } from "./Palette";
 import { Settings } from "./Settings";
 
 const nodeTypes = { hanode: FlowNode };
@@ -142,7 +145,25 @@ function EditorInner(props: EditorProps) {
     return () => clearInterval(timer);
   }, []);
 
-  // --- Historique ------------------------------------------------------------
+  // --- Retour dans le temps ----------------------------------------------------
+  const timeline = useTimeline(() => latest.current, logicKey);
+  const frame = timeline.frame;
+  // Dans le passé, les nœuds montrent les valeurs de l'instant choisi.
+  const shown = useMemo<Preview | null>(
+    () => (timeline.active ? frame && { ...frame, action_error: null } : preview),
+    [timeline.active, frame, preview],
+  );
+  const selected = nodes.find((n) => n.selected && n.data.type !== "output");
+  const selectedOutput = defs[selected?.data.type ?? ""]?.outputs.find((o) => o.kind === "value");
+  const series =
+    selected && selectedOutput
+      ? {
+          label: `${defs[selected.data.type].label} (${selectedOutput.label.toLowerCase()})`,
+          pick: (f: { outputs: Preview["outputs"] }) => f.outputs[selected.id]?.[selectedOutput.id],
+        }
+      : { label: "Résultat", pick: (f: { result?: Preview["result"] }) => f.result?.value };
+
+  // --- Annuler / rétablir ----------------------------------------------------
   const history = useRef<{ past: string[]; future: string[]; current: string }>({ past: [], future: [], current: graphKey });
   const [, setHistoryVersion] = useState(0);
 
@@ -302,15 +323,15 @@ function EditorInner(props: EditorProps) {
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  const onDrop = (event: DragEvent) => {
-    const type = event.dataTransfer.getData(DRAG_TYPE);
-    if (!type) return;
-    event.preventDefault();
-    addNode(type, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  /** Dépôt depuis la palette : le nœud se place sous le pointeur. */
+  const dropNode = (type: string, x: number, y: number) => {
+    if (!wrapper.current?.contains(document.elementFromPoint(x, y))) return;
+    const point = screenToFlowPosition({ x, y });
+    addNode(type, { x: point.x - 128, y: point.y - 20 });
   };
 
   const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
-  const context = useMemo(() => ({ defs, preview, duplicate }), [defs, preview, duplicate]);
+  const context = useMemo(() => ({ defs, preview: shown, duplicate }), [defs, shown, duplicate]);
 
   const styledEdges = useMemo(
     () =>
@@ -330,6 +351,7 @@ function EditorInner(props: EditorProps) {
 
   return (
     <EditorContext.Provider value={context}>
+    <PastStates.Provider value={timeline.active ? (frame?.states ?? {}) : null}>
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b px-2 sm:px-3">
           {narrow && (
@@ -416,8 +438,8 @@ function EditorInner(props: EditorProps) {
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <Palette info={info} nodes={available} onAdd={(type) => addNode(type)} className={cn("hidden md:flex", palette && "flex")} />
-          <div ref={wrapper} className="relative min-w-0 flex-1" onDrop={onDrop} onDragOver={(event) => event.preventDefault()}>
+          <Palette info={info} nodes={available} onAdd={(type) => addNode(type)} onDrop={dropNode} className={cn("hidden md:flex", palette && "flex")} />
+          <div ref={wrapper} className="relative min-w-0 flex-1">
             <ReactFlow
               nodes={nodes}
               edges={styledEdges}
@@ -436,7 +458,7 @@ function EditorInner(props: EditorProps) {
             >
               <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} color="hsl(var(--dot))" />
               <Controls showInteractive={false} />
-              {!narrow && (
+              {!narrow && !timeline.active && (
                 <MiniMap pannable zoomable nodeColor={(node) => CATEGORY_COLORS[defs[(node as HNode).data.type]?.category] ?? "#888"} />
               )}
             </ReactFlow>
@@ -447,7 +469,23 @@ function EditorInner(props: EditorProps) {
               <Button variant="outline" size="sm" className="md:hidden" onClick={() => setPalette((v) => !v)}>
                 Palette
               </Button>
+              <Button
+                variant={timeline.active ? "default" : "outline"}
+                size="sm"
+                aria-pressed={timeline.active}
+                onClick={timeline.active ? timeline.close : timeline.open}
+              >
+                <History /> Historique
+              </Button>
             </div>
+            {timeline.active && (
+              <>
+                <div className="pointer-events-none absolute inset-0 border-2 border-amber-500" />
+                <div className="pointer-events-none absolute right-3 top-14 rounded-md sm:top-3 bg-amber-500 px-2 py-1 text-xs font-medium text-black">
+                  Passé · {formatTime(frame?.t ?? timeline.cursor)}
+                </div>
+              </>
+            )}
             {problem && (
               <div className="absolute bottom-3 left-1/2 max-w-[80%] -translate-x-1/2 rounded-md border border-destructive bg-card px-3 py-2 text-xs text-destructive shadow-md">
                 {problem}
@@ -455,6 +493,7 @@ function EditorInner(props: EditorProps) {
             )}
           </div>
         </div>
+        {timeline.active && <HistoryBar timeline={timeline} series={series} />}
       </div>
 
       <NodeSearch
@@ -493,6 +532,7 @@ function EditorInner(props: EditorProps) {
           </Button>
         </div>
       </Dialog>
+    </PastStates.Provider>
     </EditorContext.Provider>
   );
 }

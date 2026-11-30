@@ -10,6 +10,8 @@ Créez des entités Home Assistant avec un **éditeur visuel à nœuds** : comme
 - **7 types d'entités** : capteur, capteur binaire, nombre, interrupteur, bouton, liste déroulante, texte.
 - **Autocomplétion** des entités, attributs et actions (services).
 - **Aperçu en direct** : la valeur de chaque nœud s'affiche pendant l'édition.
+- **Retour dans le temps** : une barre en bas rejoue le graphe sur 1 h à 7 jours (historique du recorder) et montre les valeurs de chaque nœud à l'instant choisi.
+- **Valeurs directes** : tapez une constante dans une entrée libre, sans créer de nœud « Nombre ».
 - **Interface** dans le style shadcn/ui, thème clair/sombre suivant Home Assistant, utilisable sur mobile.
 - Annuler/rétablir, copier/coller entre entités, duplication, import/export JSON.
 
@@ -55,6 +57,7 @@ Version minimale : Home Assistant 2025.1.
 
 - **Sortie de l'entité** : l'entrée « État » est la valeur publiée ; vous pouvez ajouter des attributs.
 - **Entités commandables** : si « État » n'est pas relié, l'entité retient ce qu'on lui demande. S'il est relié, elle suit le calcul.
+- **Historique** : les nœuds à mémoire (intégrale, compteurs…) repartent de zéro au début de la période affichée. Aucune action n'est exécutée. Les templates qui appellent `states()` lisent les valeurs actuelles.
 - **Valeurs indisponibles** : elles se propagent (une addition avec une entrée absente est « inconnue »). Utilisez « Valeur de secours » ou « Ignorer les indisponibles ».
 - **Intégrale et compteurs** survivent aux redémarrages ; la période d'arrêt n'est pas intégrée. La mémoire est sauvegardée toutes les 5 minutes et à l'arrêt.
 - **Boucles** : un graphe ne peut pas se reboucler sur lui-même ; passez par « Valeur actuelle ». Les boucles entre entités sont automatiquement ralenties.

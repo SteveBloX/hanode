@@ -18,9 +18,9 @@ import {
   User,
   X,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
-import { cn, useHass } from "../lib";
-import type { HassEntity } from "../types";
+import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
+import { cn, shortState as roundState, useHass } from "../lib";
+import type { HassEntity, PastState } from "../types";
 import {
   Button,
   Command,
@@ -72,6 +72,19 @@ const friendly = (entity: HassEntity) => String(entity.attributes.friendly_name 
 
 const shortState = (entity: HassEntity) =>
   `${entity.state}${entity.attributes.unit_of_measurement ? ` ${entity.attributes.unit_of_measurement}` : ""}`;
+
+/** Renseigné quand l'éditeur affiche un instant passé. */
+export const PastStates = createContext<Record<string, PastState> | null>(null);
+
+/** Texte de l'état d'une entité, à l'instant affiché. */
+function useStateText() {
+  const past = useContext(PastStates);
+  return (entityId: string, live: HassEntity | undefined) => {
+    if (!past) return live ? shortState(live) : "?";
+    const old = past[entityId];
+    return old ? roundState(old.state, old.unit ?? undefined) : "sans historique";
+  };
+}
 
 function Picker({
   trigger,
@@ -170,6 +183,7 @@ const triggerClass = "nodrag h-auto min-h-9 w-full justify-between px-2 py-1 fon
 export function EntityPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const entity = useHass((hass) => hass.states[value]);
   const list = useEntityList();
+  const stateText = useStateText();
   return (
     <Picker
       {...list}
@@ -183,7 +197,7 @@ export function EntityPicker({ value, onChange }: { value: string; onChange: (va
             <span className="flex min-w-0 flex-col items-start">
               <span className="max-w-full truncate">{entity ? friendly(entity) : value}</span>
               <span className={cn("max-w-full truncate text-xs", entity ? "text-muted-foreground" : "text-destructive")}>
-                {entity ? `${value} · ${shortState(entity)}` : "entité introuvable"}
+                {entity ? `${value} · ${stateText(value, entity)}` : "entité introuvable"}
               </span>
             </span>
           ) : (
@@ -199,6 +213,7 @@ export function EntityPicker({ value, onChange }: { value: string; onChange: (va
 export function EntitiesPicker({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   const list = useEntityList();
   const states = useHass((hass) => hass.states);
+  const stateText = useStateText();
   const toggle = (id: string) => onChange(value.includes(id) ? value.filter((v) => v !== id) : [...value, id]);
   return (
     <div className="flex flex-col gap-1">
@@ -207,7 +222,7 @@ export function EntitiesPicker({ value, onChange }: { value: string[]; onChange:
           <span className="min-w-0 flex-1 truncate text-xs" title={id}>
             {states[id] ? friendly(states[id]) : id}
           </span>
-          <span className="max-w-20 truncate text-xs text-muted-foreground">{states[id]?.state ?? "?"}</span>
+          <span className="max-w-20 truncate text-xs text-muted-foreground">{stateText(id, states[id])}</span>
           <Button variant="ghost" size="icon-sm" className="nodrag size-5" onClick={() => toggle(id)}>
             <X />
           </Button>
