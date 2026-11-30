@@ -375,3 +375,10 @@ def test_shared_settings():
         engine.check_shared("tempo", {"inconnu": 1})
     with pytest.raises(engine.GraphError):
         engine.check_shared("tempo", {"blue_hc": "cher"})
+
+
+def test_comment():
+    graph = {"nodes": [n("c", "number_constant", value=2), n("m", "comment", text="note")], "edges": []}
+    engine.validate(graph, "sensor", strict=False)
+    outputs, errors, _ = run(graph)
+    assert not errors and "m" not in outputs

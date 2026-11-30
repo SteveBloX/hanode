@@ -15,7 +15,7 @@ import { Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from ".
 import { NodeIcon } from "./NodeIcon";
 import { AttributePicker, EntitiesPicker, EntityPicker, ServicePicker } from "./pickers";
 
-export type HNode = Node<{ type: string; config: Record<string, any> }, "hanode">;
+export type HNode = Node<{ type: string; config: Record<string, any> }, "hanode" | "comment">;
 
 export const EditorContext = createContext<{
   defs: Record<string, NodeDef>;

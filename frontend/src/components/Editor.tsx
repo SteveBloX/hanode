@@ -40,15 +40,22 @@ import { PastStates } from "./pickers";
 import { NodeSearch, Palette } from "./Palette";
 import { RemovableEdge } from "./RemovableEdge";
 import { autoLayout } from "../layout";
+import { COMMENT_SIZE, CommentNode } from "./CommentNode";
 import { Settings } from "./Settings";
 
-const nodeTypes = { hanode: FlowNode };
+const nodeTypes = { hanode: FlowNode, comment: CommentNode };
+
+/** Type de rendu et taille d'un nœud du canevas. */
+const appearance = (type: string, config: Record<string, any> = {}) =>
+  type === "comment"
+    ? { type: "comment" as const, width: config.width ?? COMMENT_SIZE.width, height: config.height ?? COMMENT_SIZE.height }
+    : { type: "hanode" as const };
 const edgeTypes = { removable: RemovableEdge };
 
 const toRfNodes = (graph: Graph): HNode[] =>
   graph.nodes.map((node) => ({
     id: node.id,
-    type: "hanode",
+    ...appearance(node.type, node.config),
     position: node.position,
     data: { type: node.type, config: node.config },
   }));
@@ -58,7 +65,10 @@ const toGraph = (nodes: HNode[], edges: Edge[]): Graph => ({
     id: node.id,
     type: node.data.type,
     position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
-    config: node.data.config,
+    config:
+      node.data.type === "comment"
+        ? { ...node.data.config, width: Math.round(node.width!), height: Math.round(node.height!) }
+        : node.data.config,
   })),
   edges: edges.map((edge) => ({
     id: edge.id,
@@ -147,7 +157,12 @@ function EditorInner(props: EditorProps) {
   }, []);
 
   // La position des nœuds ne change pas le résultat.
-  const logicKey = JSON.stringify([graph.nodes.map((n) => [n.id, n.type, n.config]), graph.edges, flow.options, props.sharedVersion]);
+  const logicKey = JSON.stringify([
+    graph.nodes.filter((n) => n.type !== "comment").map((n) => [n.id, n.type, n.config]),
+    graph.edges,
+    flow.options,
+    props.sharedVersion,
+  ]);
   useEffect(() => {
     const timer = setTimeout(refreshPreview, 200);
     return () => clearTimeout(timer);
@@ -227,7 +242,7 @@ function EditorInner(props: EditorProps) {
     const offset = position ? 0 : (nodes.length % 6) * 24;
     const node: HNode = {
       id: uid(),
-      type: "hanode",
+      ...appearance(type),
       position: { x: base.x - (position ? 0 : 128) + offset, y: base.y - (position ? 20 : 80) + offset },
       data: { type, config: defaultConfig(def) },
       selected: true,
@@ -333,7 +348,8 @@ function EditorInner(props: EditorProps) {
 
   /** Range les nœuds en colonnes ; Ctrl+Z annule. */
   const tidyUp = () => {
-    const boxes = nodes.map((node) => {
+    // Les commentaires restent où on les a posés.
+    const boxes = nodes.filter((node) => node.data.type !== "comment").map((node) => {
       const internal = getInternalNode(node.id);
       const bounds = internal?.internals.handleBounds;
       const handles = [...(bounds?.source ?? []), ...(bounds?.target ?? [])];

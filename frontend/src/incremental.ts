@@ -4,7 +4,7 @@ import type { Graph, HistoryData, HistoryFrame } from "./types";
 /** Empreinte de tout ce qui détermine le calcul d'un nœud (pas sa position). */
 export function signatures(graph: Graph): Record<string, string> {
   return Object.fromEntries(
-    graph.nodes.map((node) => {
+    graph.nodes.filter((node) => node.type !== "comment").map((node) => {
       const inputs = graph.edges
         .filter((edge) => edge.target === node.id)
         .map((edge) => `${edge.targetHandle}<${edge.source}.${edge.sourceHandle}`)

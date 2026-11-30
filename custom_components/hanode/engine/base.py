@@ -21,6 +21,7 @@ CATEGORIES: list[dict[str, str]] = [
     {"id": "event", "label": "Déclencheurs"},
     {"id": "action", "label": "Actions"},
     {"id": "output", "label": "Sortie"},
+    {"id": "note", "label": "Notes"},
 ]
 
 

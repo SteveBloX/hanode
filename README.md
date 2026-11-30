@@ -25,6 +25,7 @@ Créez des entités Home Assistant avec un **éditeur visuel à nœuds** : comme
 | Agrégation | Somme, moyenne, médiane, minimum, maximum, étendue, écart type, comptages |
 | Temps et signal | **Intégrale**, **dérivée**, fenêtre glissante, lissage, dernière variation, compteur, durée d'activité, retards, hystérésis, mémoire, échantillonnage |
 | Horaires et tarifs | Plage horaire (jours de la semaine, passage de minuit), **Tempo EDF** (couleur, heures creuses, prix en cours, prix HC et HP du jour) |
+| Notes | Commentaire libre, redimensionnable, sans effet sur le calcul |
 | Logique | Comparaisons, entre deux bornes, ET, OU, OU exclusif, NON, si/alors/sinon, correspondance, valeur de secours |
 | Texte | Conversions, composition de texte, transformations, recherche, expression Jinja |
 | Déclencheurs et actions | Allumage, extinction, appui, choix d'une valeur → appel d'action, condition, attente |

@@ -54,6 +54,7 @@ import {
   SlidersHorizontal,
   Split,
   SquareFunction,
+  StickyNote,
   Superscript,
   TableProperties,
   Tally5,
@@ -149,6 +150,7 @@ const ICONS: Record<string, LucideIcon> = {
   wait: Hourglass,
 
   output: LogOut,
+  comment: StickyNote,
 };
 
 /** Repli pour un nœud ajouté côté Python sans icône dédiée. */

@@ -77,6 +77,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
   event: "#f43f5e",
   action: "#f97316",
   output: "#64748b",
+  note: "#f59e0b",
 };
 
 export function formatValue(value: unknown): string {
