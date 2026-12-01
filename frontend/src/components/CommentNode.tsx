@@ -3,7 +3,7 @@ import { type NodeProps, NodeResizer, useReactFlow } from "@xyflow/react";
 import { Copy, StickyNote, X } from "lucide-react";
 import { memo, useContext } from "react";
 import { cn } from "../lib";
-import { Button } from "../ui";
+import { BareTextarea, Button } from "../ui";
 import { EditorContext, type HNode } from "./FlowNode";
 
 export const COMMENT_SIZE = { width: 260, height: 140 };
@@ -32,7 +32,7 @@ function CommentNodeComponent({ id, data, selected }: NodeProps<HNode>) {
           </Button>
         </span>
       </div>
-      <textarea
+      <BareTextarea
         aria-label="Texte du commentaire"
         className="nodrag nowheel min-h-0 flex-1 resize-none bg-transparent px-2 pb-2 text-sm outline-none placeholder:text-muted-foreground"
         placeholder="Écrire un commentaire…"

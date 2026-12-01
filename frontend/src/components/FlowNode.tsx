@@ -12,7 +12,7 @@ import { createContext, memo, useContext, useEffect, useRef, useState } from "re
 import { CATEGORY_COLORS, cn, formatValue, isDuration, TYPE_COLORS, useHass, withUnit } from "../lib";
 import { portsOf } from "../subflow";
 import type { NodeDef, Param, Port, PortType, Preview, Shared } from "../types";
-import { Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
+import { BareTextarea, Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
 import { NodeIcon } from "./NodeIcon";
 import { AttributePicker, EntitiesPicker, EntityPicker, ServicePicker } from "./pickers";
 
@@ -327,7 +327,7 @@ function Days({ value, onChange }: { value: number[]; onChange: (value: number[]
 function NodeNote({ value, onChange }: { value: string; onChange: (value: string | undefined) => void }) {
   return (
     <div className="flex items-start gap-1 border-b bg-amber-500/10 px-3 py-1.5">
-      <textarea
+      <BareTextarea
         autoFocus={value === ""}
         aria-label="Note"
         rows={1}

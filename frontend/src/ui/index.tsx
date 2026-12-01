@@ -47,14 +47,75 @@ export const Button = React.forwardRef<
 const fieldClass =
   "w-full rounded-md border border-input bg-background px-3 text-sm shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 
+/**
+ * Texte en cours de saisie, gardé localement. Quand la valeur revient du parent
+ * avec un temps de retard (nœuds du graphe), le champ ne doit pas être réécrit :
+ * le curseur sauterait en fin de texte.
+ */
+function useDraft<E extends HTMLInputElement | HTMLTextAreaElement>(
+  value: unknown,
+  onChange: React.ChangeEventHandler<E> | undefined,
+  onBlur: React.FocusEventHandler<E> | undefined,
+) {
+  const external = value === undefined || value === null ? undefined : String(value);
+  const [draft, setDraft] = React.useState(external);
+  const last = React.useRef(external);
+  React.useEffect(() => {
+    if (external !== last.current) {
+      last.current = external;
+      setDraft(external);
+    }
+  }, [external]);
+  return {
+    value: external === undefined ? undefined : (draft ?? ""),
+    onChange: (event: React.ChangeEvent<E>) => {
+      last.current = event.target.value;
+      setDraft(event.target.value);
+      onChange?.(event);
+    },
+    // Au retrait du focus, on se recale sur ce que le parent a retenu.
+    onBlur: (event: React.FocusEvent<E>) => {
+      last.current = external;
+      setDraft(external);
+      onBlur?.(event);
+    },
+  };
+}
+
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
-  ({ className, ...props }, ref) => <input ref={ref} className={cn(fieldClass, "h-9", className)} {...props} />,
+  ({ className, value, onChange, onBlur, ...props }, ref) => {
+    const field = useDraft<HTMLInputElement>(value, onChange, onBlur);
+    return (
+      <input
+        ref={ref}
+        className={cn(fieldClass, "h-9", className)}
+        {...props}
+        {...(value === undefined ? { onChange, onBlur } : field)}
+      />
+    );
+  },
+);
+
+/** Zone de texte sans style (notes), avec la même saisie locale. */
+export const BareTextarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(
+  ({ value, onChange, onBlur, ...props }, ref) => {
+    const field = useDraft<HTMLTextAreaElement>(value, onChange, onBlur);
+    return <textarea ref={ref} {...props} {...(value === undefined ? { onChange, onBlur } : field)} />;
+  },
 );
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(
-  ({ className, ...props }, ref) => (
-    <textarea ref={ref} className={cn(fieldClass, "min-h-16 py-2", className)} {...props} />
-  ),
+  ({ className, value, onChange, onBlur, ...props }, ref) => {
+    const field = useDraft<HTMLTextAreaElement>(value, onChange, onBlur);
+    return (
+      <textarea
+        ref={ref}
+        className={cn(fieldClass, "min-h-16 py-2", className)}
+        {...props}
+        {...(value === undefined ? { onChange, onBlur } : field)}
+      />
+    );
+  },
 );
 
 /** Champ numérique tolérant les saisies intermédiaires (« - », « 1. »). */
