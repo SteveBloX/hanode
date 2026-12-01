@@ -7,6 +7,10 @@ from datetime import datetime
 from typing import Any, Callable
 
 COMMANDABLE = ["switch", "number", "button", "select", "text"]
+# Une automatisation n'est pas une entité : elle a son propre « type » de graphe.
+AUTOMATION = "automation"
+# Plateformes où l'on peut enchaîner des actions.
+ACTIONABLE = [*COMMANDABLE, AUTOMATION]
 STATEFUL_PLATFORMS = ["sensor", "binary_sensor", "switch", "number", "select", "text"]
 PLATFORMS = ["sensor", "binary_sensor", "number", "switch", "button", "select", "text"]
 

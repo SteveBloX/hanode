@@ -6,7 +6,7 @@ import copy
 import re
 from typing import Any, Awaitable, Callable
 
-from .base import COMMANDABLE, NODES, PLATFORMS, EvalContext, NodeError, NodeRun
+from .base import AUTOMATION, COMMANDABLE, NODES, PLATFORMS, EvalContext, NodeError, NodeRun
 from .nodes_time import period_start
 from .values import parse_literal
 
@@ -77,7 +77,7 @@ def topological_order(nodes: dict[str, dict], edges: list[dict]) -> list[str]:
 
 def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
     """`strict` exige un graphe publiable ; l'aperçu accepte un graphe incomplet."""
-    if platform not in PLATFORMS:
+    if platform not in PLATFORMS and platform != AUTOMATION:
         raise GraphError(f"Type d'entité inconnu : {platform}")
     node_list = graph.get("nodes") or []
     edges = graph.get("edges") or []
@@ -118,6 +118,8 @@ def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
     outputs = [n for n in node_list if n["type"] == "output"]
     if len(outputs) > 1:
         raise GraphError("Une entité n'a qu'un seul nœud « Sortie »")
+    if strict and platform == AUTOMATION and not any(n["type"].startswith("when_") for n in node_list):
+        raise GraphError("Ajoutez au moins un déclencheur")
     if strict and platform in ("sensor", "binary_sensor"):
         if not outputs or (outputs[0]["id"], "value") not in taken:
             raise GraphError("Reliez une valeur à l'entrée « État » du nœud « Sortie »")
@@ -308,20 +310,26 @@ def result_of(graph: dict, outputs: dict[str, dict]) -> dict | None:
 Evaluator = Callable[[], dict[str, dict]]
 
 
-async def run_event(
+async def run_from(
     graph: dict,
-    trigger_type: str,
+    starts: list[str],
     snapshot: Evaluator,
     call_service: Callable[[str, str, dict, list[str]], Awaitable[None]],
     sleep: Callable[[float], Awaitable[None]],
+    trace: Callable[[str], None] | None = None,
 ) -> None:
-    """Parcourt les liens d'action à partir des déclencheurs du type demandé.
+    """Suit les liens d'action qui partent des déclencheurs `starts`.
 
-    `snapshot` réévalue les valeurs juste avant chaque action.
+    `snapshot` réévalue les valeurs juste avant chaque action ; `trace` reçoit
+    une phrase par étape franchie (journal d'une automatisation).
     """
     nodes = {node["id"]: node for node in graph.get("nodes") or []}
     edges = graph.get("edges") or []
     steps = 0
+
+    def say(text: str) -> None:
+        if trace is not None:
+            trace(text)
 
     def following(node_id: str, handle: str) -> list[str]:
         return [e["target"] for e in edges if e["source"] == node_id and e["sourceHandle"] == handle]
@@ -356,14 +364,18 @@ async def run_event(
                 if value is None:
                     raise GraphError(f"Donnée « {key} » indisponible : action annulée")
                 data[key] = value
-            await call_service(domain, service, data, list(config["target"]))
+            targets = list(config["target"])
+            say(f"Appel de {domain}.{service}" + (f" sur {', '.join(targets)}" if targets else ""))
+            await call_service(domain, service, data, targets)
         elif node["type"] == "branch":
             _, condition = value_of(node, "condition", outputs)
             if condition is None:
+                say("Condition indisponible : arrêt")
                 return
             from .values import to_bool
 
             handle = "true" if to_bool(condition) else "false"
+            say(f"Condition : {'vrai' if handle == 'true' else 'faux'}")
         elif node["type"] == "wait":
             connected, seconds = value_of(node, "seconds", outputs)
             if not connected:
@@ -372,14 +384,27 @@ async def run_event(
                 seconds = float(seconds)
             except (TypeError, ValueError):
                 seconds = 0.0
-            await sleep(min(max(seconds, 0.0), MAX_WAIT))
+            seconds = min(max(seconds, 0.0), MAX_WAIT)
+            say(f"Attente de {seconds:g} s")
+            await sleep(seconds)
         for target in following(node_id, handle):
             await run(target)
 
-    for node in nodes.values():
-        if node["type"] == trigger_type:
-            for target in following(node["id"], "exec"):
-                await run(target)
+    for start in starts:
+        for target in following(start, "exec"):
+            await run(target)
+
+
+async def run_event(
+    graph: dict,
+    trigger_type: str,
+    snapshot: Evaluator,
+    call_service: Callable[[str, str, dict, list[str]], Awaitable[None]],
+    sleep: Callable[[float], Awaitable[None]],
+) -> None:
+    """Lance les actions de tous les déclencheurs d'un type (entités commandables)."""
+    starts = [n["id"] for n in graph.get("nodes") or [] if n["type"] == trigger_type]
+    await run_from(graph, starts, snapshot, call_service, sleep)
 
 
 def persistent_state(state: dict[str, dict]) -> dict[str, dict]:
@@ -400,5 +425,6 @@ __all__ = [
     "referenced_entities",
     "result_of",
     "run_event",
+    "run_from",
     "validate",
 ]

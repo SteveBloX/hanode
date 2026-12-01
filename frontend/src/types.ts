@@ -77,6 +77,11 @@ export interface Graph {
 
 export type Platform = "sensor" | "binary_sensor" | "number" | "switch" | "button" | "select" | "text";
 
+/** Une automatisation s'édite comme une entité : même graphe, autres nœuds. */
+export type FlowKind = Platform | "automation";
+
+export type AutomationMode = "single" | "restart" | "parallel";
+
 export interface FlowOptions {
   unit_of_measurement?: string | null;
   device_class?: string | null;
@@ -96,12 +101,25 @@ export interface FlowOptions {
 export interface Flow {
   id?: string;
   name: string;
-  platform: Platform;
+  platform: FlowKind;
   options: FlowOptions;
   graph: Graph;
   entity_id?: string | null;
   state?: string | null;
   action_error?: string | null;
+  /** Automatisations seulement. */
+  mode?: AutomationMode;
+  enabled?: boolean;
+  /** Horodatage (s) du dernier déclenchement. */
+  last_triggered?: number | null;
+}
+
+export interface JournalEntry {
+  t: number;
+  trigger: string;
+  status: "running" | "ok" | "error" | "skipped" | "interrupted";
+  error: string | null;
+  steps: string[];
 }
 
 export interface HistoryFrame {

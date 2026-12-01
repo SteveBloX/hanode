@@ -15,10 +15,13 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from . import engine
+from .automations import MODES, AutomationRuntime
 from .const import (
+    AUTOMATIONS_KEY,
     DOMAIN,
     FLOWS_KEY,
     SAVE_INTERVAL_MINUTES,
@@ -68,16 +71,28 @@ OPTIONS_SCHEMA = vol.Schema(
     }
 )
 
+GRAPH_SCHEMA = {
+    vol.Required("nodes"): [NODE_SCHEMA],
+    vol.Required("edges"): [EDGE_SCHEMA],
+}
+
+AUTOMATION_SCHEMA = vol.Schema(
+    {
+        vol.Optional("id"): vol.Any(None, str),
+        vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=100)),
+        vol.Optional("mode", default="single"): vol.In(MODES),
+        vol.Required("graph"): GRAPH_SCHEMA,
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
 FLOW_SCHEMA = vol.Schema(
     {
         vol.Optional("id"): vol.Any(None, str),
         vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=100)),
         vol.Required("platform"): vol.In(engine.PLATFORMS),
         vol.Optional("options", default=dict): OPTIONS_SCHEMA,
-        vol.Required("graph"): {
-            vol.Required("nodes"): [NODE_SCHEMA],
-            vol.Required("edges"): [EDGE_SCHEMA],
-        },
+        vol.Required("graph"): GRAPH_SCHEMA,
     },
     extra=vol.REMOVE_EXTRA,
 )
@@ -103,7 +118,11 @@ class FlowManager:
         self._flow_store: Store[dict] = Store(hass, STORAGE_VERSION, FLOWS_KEY)
         self._state_store: Store[dict] = Store(hass, STORAGE_VERSION, STATE_KEY)
         self._shared_store: Store[dict] = Store(hass, STORAGE_VERSION, SHARED_KEY)
+        self._automation_store: Store[dict] = Store(hass, STORAGE_VERSION, AUTOMATIONS_KEY)
         self.runtimes: dict[str, FlowRuntime] = {}
+        self.automations: dict[str, AutomationRuntime] = {}
+        # Les automatisations attendent la fin du démarrage : les états sont alors tous connus.
+        self._started = False
         self._adders: dict[str, Callable] = {}
         self._factories: dict[str, Callable] = {}
         self._unsubs: list[Callable] = []
@@ -117,6 +136,11 @@ class FlowManager:
         self.hass.data[SHARED_DATA] = shared
         for flow in flows:
             self.runtimes[flow["id"]] = FlowRuntime(self.hass, flow, memory.get(flow["id"]))
+        automations = (await self._automation_store.async_load() or {}).get("automations", [])
+        for automation in automations:
+            self.automations[automation["id"]] = AutomationRuntime(
+                self.hass, automation, memory.get(automation["id"])
+            )
         self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._periodic_save, timedelta(minutes=SAVE_INTERVAL_MINUTES)
@@ -126,14 +150,31 @@ class FlowManager:
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._periodic_save)
         )
 
+    @callback
+    def start_automations(self) -> None:
+        """À appeler une fois les entités créées ; attend la fin du démarrage de Home Assistant.
+
+        Les automatisations prennent alors l'état de départ de chaque déclencheur : ni les
+        entités qui n'existent pas encore ni celles pas encore restaurées ne comptent.
+        """
+        self._unsubs.append(async_at_started(self.hass, self._start_automations))
+
+    @callback
+    def _start_automations(self, _hass: HomeAssistant) -> None:
+        self._started = True
+        for runtime in self.automations.values():
+            runtime.start()
+
     async def async_unload(self) -> None:
+        for runtime in self.automations.values():
+            runtime.stop()
         await self.async_save_state()
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
 
     async def _periodic_save(self, _event: Any) -> None:
-        if any(runtime.dirty for runtime in self.runtimes.values()):
+        if any(runtime.dirty for runtime in [*self.runtimes.values(), *self.automations.values()]):
             await self.async_save_state()
 
     async def async_save_state(self) -> None:
@@ -141,6 +182,9 @@ class FlowManager:
         for flow_id, runtime in self.runtimes.items():
             data[flow_id] = runtime.memory()
             runtime.dirty = False
+        for automation_id, automation in self.automations.items():
+            data[automation_id] = automation.memory()
+            automation.dirty = False
         await self._state_store.async_save(data)
 
     async def _async_save_flows(self) -> None:
@@ -220,4 +264,55 @@ class FlowManager:
             await entity.async_remove(force_remove=True)
         del self.runtimes[flow_id]
         await self._async_save_flows()
+        await self.async_save_state()
+
+    # --- Automatisations ------------------------------------------------------
+
+    async def _async_save_automations(self) -> None:
+        await self._automation_store.async_save(
+            {"automations": [r.automation for r in self.automations.values()]}
+        )
+
+    def describe_automation(self, automation_id: str) -> dict:
+        runtime = self.automations[automation_id]
+        return {
+            **runtime.automation,
+            # Même forme qu'une entité pour l'éditeur.
+            "platform": engine.AUTOMATION,
+            "options": {},
+            "last_triggered": runtime.last_triggered,
+            "busy": runtime.busy,
+            "action_error": runtime.action_error,
+        }
+
+    async def async_save_automation(self, data: dict) -> dict:
+        automation = AUTOMATION_SCHEMA(data)
+        engine.validate(automation["graph"], engine.AUTOMATION)
+
+        runtime = self.automations.get(automation.get("id") or "")
+        if runtime is None:
+            automation["id"] = uuid.uuid4().hex
+            automation["enabled"] = True
+            runtime = self.automations[automation["id"]] = AutomationRuntime(self.hass, automation, None)
+        else:
+            # L'activation se règle à part : enregistrer ne la change pas.
+            automation["enabled"] = runtime.automation["enabled"]
+        runtime.update(automation, self._started)
+        await self._async_save_automations()
+        return self.describe_automation(automation["id"])
+
+    async def async_enable_automation(self, automation_id: str, enabled: bool) -> dict:
+        runtime = self.automations.get(automation_id)
+        if runtime is None:
+            raise engine.GraphError("Automatisation introuvable")
+        runtime.update({**runtime.automation, "enabled": enabled}, self._started)
+        await self._async_save_automations()
+        return self.describe_automation(automation_id)
+
+    async def async_delete_automation(self, automation_id: str) -> None:
+        runtime = self.automations.pop(automation_id, None)
+        if runtime is None:
+            return
+        runtime.stop()
+        await self._async_save_automations()
         await self.async_save_state()

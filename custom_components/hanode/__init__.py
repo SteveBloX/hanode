@@ -51,6 +51,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         embed_iframe=True,
         config={},
     )
+    manager.start_automations()
     return True
 
 
