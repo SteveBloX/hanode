@@ -87,7 +87,7 @@ Plusieurs déclencheurs peuvent mener à la même suite d'actions, et chaque dé
 
 ### Sous-blocs
 
-Pour un schéma complexe, rangez une partie du graphe dans un **sous-bloc** nommé (par exemple « Batterie > 80 % »). Sélectionnez des nœuds puis cliquez sur **Regrouper** : les liens qui entrent ou sortent deviennent les entrées et les sorties du sous-bloc. Double-clic (ou « Ouvrir ») pour entrer dedans, « Retour » ou le fil d'Ariane pour remonter. Les valeurs en direct restent visibles à l'intérieur.
+Pour un schéma complexe, rangez une partie du graphe dans un **sous-bloc** nommé (par exemple « Batterie > 80 % »). Sélectionnez des nœuds puis cliquez sur **Regrouper** : les liens qui entrent ou sortent deviennent les entrées et les sorties du sous-bloc. « Dégrouper » (avec le sous-bloc sélectionné) sort ses nœuds et rebranche les liens. Double-clic (ou « Ouvrir ») pour entrer dedans, « Retour » ou le fil d'Ariane pour remonter. Les valeurs en direct restent visibles à l'intérieur.
 
 Le bouton en forme de flèche dans l'en-tête d'un nœud **replie ses réglages** (utile pour Tempo une fois les prix saisis) : seules les entrées et les sorties restent affichées.
 

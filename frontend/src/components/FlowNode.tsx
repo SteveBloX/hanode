@@ -58,6 +58,7 @@ function InputRow({
   onChange,
   label,
   literal,
+  live,
 }: {
   port: Pick<Port, "id" | "type" | "default" | "optional">;
   /** Entrée libre : une valeur peut être saisie à la place d'un lien. */
@@ -66,12 +67,25 @@ function InputRow({
   value: any;
   onChange?: (value: any) => void;
   label: string;
+  /** Valeur actuelle du fil branché sur cette entrée. */
+  live?: { value: unknown };
 }) {
   const editable = !connected && onChange && (literal || (port.default !== null && port.default !== undefined));
   return (
     <div className="relative flex min-h-7 items-center gap-2 px-3">
       <PortHandle id={port.id} type={port.type} side="in" />
       <span className={cn("shrink-0 text-xs", port.optional && "text-muted-foreground")}>{label}</span>
+      {connected && live && (
+        <span
+          className={cn(
+            "ml-auto min-w-0 max-w-32 truncate rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px]",
+            (live.value === null || live.value === undefined) && "italic text-muted-foreground",
+          )}
+          title={formatValue(live.value)}
+        >
+          {formatValue(live.value)}
+        </span>
+      )}
       {editable &&
         (port.type === "number" ? (
           <NumberInput
@@ -401,6 +415,20 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
       .join("\n"),
   );
   const connected = new Set(connectedKey ? connectedKey.split("\n") : []);
+  // D'où vient chaque fil, pour afficher la valeur qu'il porte.
+  const wiresKey = useStore((state) =>
+    state.edges
+      .filter((edge) => edge.target === id)
+      .map((edge) => `${edge.targetHandle}|${edge.source}|${edge.sourceHandle}`)
+      .sort()
+      .join("\n"),
+  );
+  const liveOf = (handle: string): { value: unknown } | undefined => {
+    const line = wiresKey.split("\n").find((l) => l.startsWith(`${handle}|`));
+    if (!line || !preview) return undefined;
+    const [, source, sourceHandle] = line.split("|");
+    return preview.outputs[source] ? { value: preview.outputs[source][sourceHandle] } : undefined;
+  };
   const def = defs[data.type];
   const config = def ? { ...defaultConfig(def), ...data.config } : data.config;
 
@@ -510,6 +538,7 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
             port={input}
             connected={connected.has(input.id)}
             label={input.label}
+            live={liveOf(input.id)}
             value={config[input.id]}
             onChange={(value) => set(input.id, value)}
           />
@@ -520,6 +549,7 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
             port={{ id: `in${index}`, type: def.variadic!, default: null, optional: !connected.has(`in${index}`) }}
             connected={connected.has(`in${index}`)}
             label={letter(index)}
+            live={liveOf(`in${index}`)}
             literal
             value={config[`in${index}`]}
             onChange={(value) => set(`in${index}`, value)}

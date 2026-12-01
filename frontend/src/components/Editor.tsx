@@ -33,6 +33,7 @@ import {
   ArrowLeft,
   Blocks,
   ChevronRight,
+  Unlink,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, callWS, CATEGORY_COLORS, cn, downloadJson, errorText, kindMeta, shortState, TYPE_COLORS, uid, useHass } from "../lib";
@@ -549,6 +550,54 @@ function EditorInner(props: EditorProps) {
     ]);
   };
 
+  /** Sort les nœuds des sous-blocs sélectionnés et rebranche leurs liens. */
+  const ungroup = () => {
+    const blocks = picked.filter((n) => n.data.type === "subflow");
+    let nextNodes: HNode[] = nodes.filter((n) => !blocks.some((b) => b.id === n.id)).map((n) => ({ ...n, selected: false }));
+    let nextEdges: Edge[] = [...edges];
+    for (const block of blocks) {
+      const inner: Graph = block.data.config.graph ?? { nodes: [], edges: [] };
+      const kind = (id: string) => inner.nodes.find((n) => n.id === id)?.type;
+      const body = inner.nodes.filter((n) => n.type !== "sub_input" && n.type !== "sub_output");
+      const ids = new Map(body.map((n) => [n.id, uid()]));
+      const left = Math.min(...body.map((n) => n.position.x));
+      const top = Math.min(...body.map((n) => n.position.y));
+      const added: HNode[] = body.map((n) => ({
+        id: ids.get(n.id)!,
+        ...appearance(n.type, n.config),
+        position: { x: Math.round(block.position.x + n.position.x - left), y: Math.round(block.position.y + n.position.y - top) },
+        data: { type: n.type, config: structuredClone(n.config) },
+        selected: true,
+      }));
+      const outerIn = nextEdges.filter((e) => e.target === block.id);
+      const outerOut = nextEdges.filter((e) => e.source === block.id);
+      nextEdges = nextEdges.filter((e) => e.target !== block.id && e.source !== block.id);
+      const link = (source: string, sourceHandle: string, target: string, targetHandle: string): Edge => ({ id: uid(), source, sourceHandle, target, targetHandle });
+      const created: Edge[] = [];
+      for (const e of inner.edges) {
+        if (ids.has(e.source) && ids.has(e.target)) created.push(link(ids.get(e.source)!, e.sourceHandle, ids.get(e.target)!, e.targetHandle));
+      }
+      for (const wire of outerIn) {
+        for (const e of inner.edges.filter((x) => x.source === wire.targetHandle && kind(x.source) === "sub_input")) {
+          if (ids.has(e.target)) created.push(link(wire.source, wire.sourceHandle!, ids.get(e.target)!, e.targetHandle));
+          // Entrée reliée directement à une sortie : le fil passe tout droit.
+          else if (kind(e.target) === "sub_output") {
+            for (const out of outerOut.filter((x) => x.sourceHandle === e.target)) created.push(link(wire.source, wire.sourceHandle!, out.target, out.targetHandle!));
+          }
+        }
+      }
+      for (const wire of outerOut) {
+        for (const e of inner.edges.filter((x) => x.target === wire.sourceHandle && kind(x.target) === "sub_output" && ids.has(x.source))) {
+          created.push(link(ids.get(e.source)!, e.sourceHandle, wire.target, wire.targetHandle!));
+        }
+      }
+      nextNodes = [...nextNodes, ...added];
+      nextEdges = [...nextEdges, ...created];
+    }
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+  };
+
   const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
   // Seuls les capteurs et les nombres portent une unité.
   const unit = flow.platform === "sensor" || flow.platform === "number" ? flow.options.unit_of_measurement : null;
@@ -767,6 +816,11 @@ function EditorInner(props: EditorProps) {
               <Button variant="outline" size="sm" disabled={!groupable} title="Regrouper les nœuds sélectionnés en un sous-bloc" onClick={group}>
                 <Blocks /> <span className="hidden sm:inline">Regrouper</span>
               </Button>
+              {picked.some((n) => n.data.type === "subflow") && (
+                <Button variant="outline" size="sm" title="Sortir les nœuds du sous-bloc sélectionné" onClick={ungroup}>
+                  <Unlink /> <span className="hidden sm:inline">Dégrouper</span>
+                </Button>
+              )}
             </div>
             {timeline.active && (
               <>
