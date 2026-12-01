@@ -30,10 +30,13 @@ import {
   Copy,
   History,
   LayoutGrid,
+  ArrowLeft,
+  Blocks,
+  ChevronRight,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ago, callWS, CATEGORY_COLORS, cn, downloadJson, errorText, kindMeta, shortState, TYPE_COLORS, uid, useHass } from "../lib";
-import type { Flow, Graph, GraphNode, Info, NodeDef, PastState, PortType, Preview, Shared } from "../types";
+import type { Flow, Graph, GraphEdge, GraphNode, Info, NodeDef, PastState, PortType, Preview, Shared } from "../types";
 import { Badge, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Switch, Tooltip } from "../ui";
 import { defaultConfig, EditorContext, FlowNode, type HNode } from "./FlowNode";
 import { formatTime, HistoryBar, useTimeline } from "./History";
@@ -41,8 +44,8 @@ import { PastStates } from "./pickers";
 import { NodeSearch, Palette } from "./Palette";
 import { RemovableEdge } from "./RemovableEdge";
 import { DROP_ENTITY, type DropEntity } from "../entityDrag";
-import { withoutNote } from "../incremental";
 import { autoLayout } from "../layout";
+import { getAt, logicOf, portsOf, prune, setAt } from "../subflow";
 import { COMMENT_SIZE, CommentNode } from "./CommentNode";
 import { Journal } from "./Journal";
 import { Settings } from "./Settings";
@@ -91,6 +94,14 @@ function commonUnit(states: Record<string, PastState> | undefined) {
   return units.size === 1 ? ([...units][0] ?? undefined) : undefined;
 }
 
+/** Valeurs des nœuds d'un sous-bloc ouvert : leurs identifiants sont préfixés par le chemin. */
+function scopePreview(preview: Preview | null, prefix: string): Preview | null {
+  if (!preview || !prefix) return preview;
+  const cut = <T,>(record: Record<string, T>) =>
+    Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key.slice(prefix.length), value]));
+  return { ...preview, outputs: cut(preview.outputs), errors: cut(preview.errors), runtime_errors: cut(preview.runtime_errors ?? {}), result: null };
+}
+
 // Presse-papiers partagé entre les entités.
 let clipboard: Graph | null = null;
 
@@ -126,9 +137,20 @@ export interface EditorProps {
 function EditorInner(props: EditorProps) {
   const { info, flow, dirty, saving, onChange, onSave, narrow } = props;
   const defs = useMemo(() => Object.fromEntries(info.catalog.nodes.map((d) => [d.type, d])), [info]);
+  /** Chemin des sous-blocs ouverts depuis la racine du graphe. */
+  const [path, setPath] = useState<string[]>([]);
+  const inside = path.length > 0;
   const available = useMemo(
-    () => info.catalog.nodes.filter((d) => !d.platforms || d.platforms.includes(flow.platform)),
-    [info, flow.platform],
+    () =>
+      info.catalog.nodes.filter(
+        (d) =>
+          (!d.platforms || d.platforms.includes(flow.platform)) &&
+          // Dans un sous-bloc : que des valeurs, avec entrées et sorties ; à la racine, pas de prises.
+          (inside
+            ? d.type !== "output" && ![...d.inputs, ...d.outputs].some((p) => p.kind === "exec")
+            : d.type !== "sub_input" && d.type !== "sub_output"),
+      ),
+    [info, flow.platform, inside],
   );
 
   const [nodes, setNodes, onNodesChange] = useNodesState<HNode>(toRfNodes(flow.graph));
@@ -143,16 +165,33 @@ function EditorInner(props: EditorProps) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
+  // `graph` est le niveau affiché ; `root` le graphe complet, sous-blocs compris.
   const graph = useMemo(() => toGraph(nodes, edges), [nodes, edges]);
-  const graphKey = JSON.stringify(graph);
+  const root = useMemo(() => prune(setAt(flow.graph, path, graph)), [flow.graph, path, graph]);
+  const graphKey = JSON.stringify(root);
+  const rootRef = useRef(root);
+  rootRef.current = root;
+  const pathRef = useRef(path);
+  pathRef.current = path;
 
   useEffect(() => {
-    if (graphKey !== JSON.stringify(flow.graph)) onChange({ ...flow, graph });
+    if (graphKey !== JSON.stringify(flow.graph)) onChange({ ...flow, graph: root });
   }, [graphKey]);
+
+  /** Affiche le niveau `next` du graphe `from`. */
+  const show = (from: Graph, next: string[]) => {
+    const level = getAt(from, next) ?? { nodes: [], edges: [] };
+    setPath(next);
+    setNodes(toRfNodes(level));
+    setEdges(level.edges);
+    setTimeout(() => fitView({ maxZoom: 1, padding: 0.2 }), 50);
+  };
+  const open = useCallback((id: string) => show(rootRef.current, [...pathRef.current, id]), []);
+  const crumbs = path.map((id, index) => getAt(root, path.slice(0, index))?.nodes.find((n) => n.id === id)?.config.name || "Sous-bloc");
 
   // --- Aperçu en direct ------------------------------------------------------
   const latest = useRef(flow);
-  latest.current = { ...flow, graph };
+  latest.current = { ...flow, graph: root };
 
   const refreshPreview = useCallback(async () => {
     const { id, platform, options, graph } = latest.current;
@@ -166,12 +205,7 @@ function EditorInner(props: EditorProps) {
   }, []);
 
   // La position des nœuds ne change pas le résultat.
-  const logicKey = JSON.stringify([
-    graph.nodes.filter((n) => n.type !== "comment").map((n) => [n.id, n.type, withoutNote(n.config)]),
-    graph.edges,
-    flow.options,
-    props.sharedVersion,
-  ]);
+  const logicKey = JSON.stringify([logicOf(root), flow.options, props.sharedVersion]);
   useEffect(() => {
     const timer = setTimeout(refreshPreview, 200);
     return () => clearTimeout(timer);
@@ -186,9 +220,10 @@ function EditorInner(props: EditorProps) {
   const timeline = useTimeline(() => latest.current, logicKey, props.sharedVersion);
   const frame = timeline.frame;
   // Dans le passé, les nœuds montrent les valeurs de l'instant choisi.
+  const prefix = path.map((id) => `${id}/`).join("");
   const shown = useMemo<Preview | null>(
-    () => (timeline.active ? frame && { ...frame, action_error: null } : preview),
-    [timeline.active, frame, preview],
+    () => scopePreview(timeline.active ? frame && { ...frame, action_error: null } : preview, prefix),
+    [timeline.active, frame, preview, prefix],
   );
   const selected = nodes.find((n) => n.selected && n.data.type !== "output");
   const selectedOutput = defs[selected?.data.type ?? ""]?.outputs.find((o) => o.kind === "value");
@@ -196,10 +231,10 @@ function EditorInner(props: EditorProps) {
     selected && selectedOutput
       ? {
           label: `${defs[selected.data.type].label} (${selectedOutput.label.toLowerCase()})`,
-          key: `${selected.id}.${selectedOutput.id}`,
+          key: `${prefix}${selected.id}.${selectedOutput.id}`,
           // Seule la lecture d'une entité a une unité connue.
           unit: selected.data.type === "entity" ? frame?.states[selected.data.config.entity_id]?.unit ?? undefined : undefined,
-          pick: (f: { outputs: Preview["outputs"] }) => f.outputs[selected.id]?.[selectedOutput.id],
+          pick: (f: { outputs: Preview["outputs"] }) => f.outputs[prefix + selected.id]?.[selectedOutput.id],
         }
       : {
           label: "Résultat",
@@ -233,8 +268,12 @@ function EditorInner(props: EditorProps) {
     (direction === "undo" ? h.future : h.past).push(h.current);
     h.current = next;
     const restored: Graph = JSON.parse(next);
-    setNodes(toRfNodes(restored));
-    setEdges(restored.edges);
+    let where = pathRef.current;
+    while (where.length && !getAt(restored, where)) where = where.slice(0, -1);
+    const level = getAt(restored, where)!;
+    setPath(where);
+    setNodes(toRfNodes(level));
+    setEdges(level.edges);
     setHistoryVersion((v) => v + 1);
   }, []);
 
@@ -252,6 +291,18 @@ function EditorInner(props: EditorProps) {
   ) => {
     const def = defs[type];
     if (type === "output" && nodes.some((n) => n.data.type === "output")) return;
+    if (type === "subflow" && !config?.graph) {
+      config = {
+        ...config,
+        graph: {
+          nodes: [
+            { id: uid(), type: "sub_input", position: { x: 0, y: 40 }, config: { name: "Entrée" } },
+            { id: uid(), type: "sub_output", position: { x: 520, y: 40 }, config: { name: "Sortie" } },
+          ],
+          edges: [],
+        },
+      };
+    }
     const base = position ?? center();
     const offset = position ? 0 : (nodes.length % 6) * 24;
     const node: HNode = {
@@ -429,6 +480,75 @@ function EditorInner(props: EditorProps) {
     return () => window.removeEventListener(DROP_ENTITY, drop);
   });
 
+  // --- Regrouper la sélection en sous-bloc ------------------------------------
+  const picked = nodes.filter((n) => n.selected);
+  const groupable =
+    picked.length > 0 &&
+    picked.every(
+      (n) => n.data.type !== "output" && n.data.type !== "sub_input" && n.data.type !== "sub_output" &&
+        !(defs[n.data.type]?.inputs ?? []).concat(defs[n.data.type]?.outputs ?? []).some((p) => p.kind === "exec"),
+    );
+
+  const group = () => {
+    const ids = new Set(picked.map((n) => n.id));
+    const view = toGraph(picked, []);
+    const left = Math.min(...picked.map((n) => n.position.x));
+    const right = Math.max(...picked.map((n) => n.position.x + (n.width ?? 256)));
+    const top = Math.min(...picked.map((n) => n.position.y));
+    const typeOf = (id: string) => nodes.find((n) => n.id === id)?.data.type ?? "";
+    const inputName = (target: string, handle: string) => {
+      const index = /^in(\d+)$/.exec(handle)?.[1];
+      return defs[typeOf(target)]?.inputs.find((i) => i.id === handle)?.label || (index ? String.fromCharCode(65 + Number(index)) : handle);
+    };
+
+    const extra: GraphNode[] = [];
+    const innerEdges: GraphEdge[] = edges.filter((e) => ids.has(e.source) && ids.has(e.target)) as GraphEdge[];
+    const feeding = new Map<string, string>();
+    const feeds = new Map<string, string>();
+    const wiredIn: { id: string; source: string; sourceHandle: string }[] = [];
+    const wiredOut: { id: string; target: string; targetHandle: string }[] = [];
+    for (const e of edges) {
+      const from = ids.has(e.source);
+      const to = ids.has(e.target);
+      if (!from && to) {
+        const key = `${e.source}|${e.sourceHandle}`;
+        let id = feeding.get(key);
+        if (!id) {
+          id = uid();
+          feeding.set(key, id);
+          extra.push({ id, type: "sub_input", position: { x: left - 320, y: top + (feeding.size - 1) * 100 }, config: { name: inputName(e.target, e.targetHandle!) } });
+          wiredIn.push({ id, source: e.source, sourceHandle: e.sourceHandle! });
+        }
+        innerEdges.push({ id: uid(), source: id, sourceHandle: "value", target: e.target, targetHandle: e.targetHandle! });
+      } else if (from && !to) {
+        const key = `${e.source}|${e.sourceHandle}`;
+        let id = feeds.get(key);
+        if (!id) {
+          id = uid();
+          feeds.set(key, id);
+          extra.push({ id, type: "sub_output", position: { x: right + 120, y: top + (feeds.size - 1) * 100 }, config: { name: defs[typeOf(e.source)]?.label ?? "Sortie" } });
+          innerEdges.push({ id: uid(), source: e.source, sourceHandle: e.sourceHandle!, target: id, targetHandle: "value" });
+        }
+        wiredOut.push({ id, target: e.target, targetHandle: e.targetHandle! });
+      }
+    }
+
+    const blockId = uid();
+    const block: HNode = {
+      id: blockId,
+      ...appearance("subflow"),
+      position: { x: Math.round(left), y: Math.round(top) },
+      data: { type: "subflow", config: { name: "Sous-bloc", graph: { nodes: [...view.nodes, ...extra], edges: innerEdges } } },
+      selected: true,
+    };
+    setNodes((current) => [...current.filter((n) => !ids.has(n.id)).map((n) => ({ ...n, selected: false })), block]);
+    setEdges((current) => [
+      ...current.filter((e) => !ids.has(e.source) && !ids.has(e.target)),
+      ...wiredIn.map((w) => ({ id: uid(), source: w.source, sourceHandle: w.sourceHandle, target: blockId, targetHandle: w.id })),
+      ...wiredOut.map((w) => ({ id: uid(), source: blockId, sourceHandle: w.id, target: w.target, targetHandle: w.targetHandle })),
+    ]);
+  };
+
   const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
   // Seuls les capteurs et les nombres portent une unité.
   const unit = flow.platform === "sensor" || flow.platform === "number" ? flow.options.unit_of_measurement : null;
@@ -442,8 +562,9 @@ function EditorInner(props: EditorProps) {
       shared: props.shared,
       setShared: props.onShared,
       run: automation ? { available: canRun, trigger: props.onRun } : undefined,
+      open,
     }),
-    [defs, shown, duplicate, unit, props.shared, automation, canRun],
+    [defs, shown, duplicate, unit, props.shared, automation, canRun, open],
   );
 
   const styledEdges = useMemo(
@@ -539,7 +660,7 @@ function EditorInner(props: EditorProps) {
                 <DropdownMenuItem onSelect={props.onDuplicate}>
                   <Copy /> {automation ? "Dupliquer l'automatisation" : "Dupliquer l'entité"}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => downloadJson(flow.name, { name: flow.name, platform: flow.platform, options: flow.options, mode: flow.mode, graph })}>
+                <DropdownMenuItem onSelect={() => downloadJson(flow.name, { name: flow.name, platform: flow.platform, options: flow.options, mode: flow.mode, graph: root })}>
                   <Download /> Exporter en JSON
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => file.current?.click()}>
@@ -603,7 +724,29 @@ function EditorInner(props: EditorProps) {
                 <MiniMap pannable zoomable nodeColor={(node) => CATEGORY_COLORS[defs[(node as HNode).data.type]?.category] ?? "#888"} />
               )}
             </ReactFlow>
-            <div className="absolute left-3 top-3 flex gap-2">
+            <div className="absolute left-3 top-3 flex flex-wrap gap-2">
+              {inside && (
+                <div className="flex items-center gap-1 rounded-md border bg-card px-1 text-sm shadow-sm">
+                  <Button variant="ghost" size="sm" title="Remonter d'un niveau" onClick={() => show(root, path.slice(0, -1))}>
+                    <ArrowLeft /> Retour
+                  </Button>
+                  <button type="button" className="rounded px-1 text-muted-foreground hover:text-foreground" onClick={() => show(root, [])}>
+                    {automation ? "Automatisation" : "Entité"}
+                  </button>
+                  {crumbs.map((name, index) => (
+                    <span key={index} className="flex items-center gap-1">
+                      <ChevronRight className="size-3.5 text-muted-foreground" />
+                      <button
+                        type="button"
+                        className={cn("max-w-40 truncate rounded px-1", index === crumbs.length - 1 ? "font-medium" : "text-muted-foreground hover:text-foreground")}
+                        onClick={() => show(root, path.slice(0, index + 1))}
+                      >
+                        {name}
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
               <Button variant="outline" size="sm" onClick={() => setSearch({})}>
                 <Plus /> Nœud
               </Button>
@@ -620,6 +763,9 @@ function EditorInner(props: EditorProps) {
               </Button>
               <Button variant="outline" size="sm" title="Ranger les nœuds automatiquement" onClick={tidyUp}>
                 <LayoutGrid /> <span className="hidden sm:inline">Ranger</span>
+              </Button>
+              <Button variant="outline" size="sm" disabled={!groupable} title="Regrouper les nœuds sélectionnés en un sous-bloc" onClick={group}>
+                <Blocks /> <span className="hidden sm:inline">Regrouper</span>
               </Button>
             </div>
             {timeline.active && (
@@ -651,7 +797,7 @@ function EditorInner(props: EditorProps) {
         }}
       />
       <Journal open={journal} onClose={() => setJournal(false)} automationId={flow.id} name={flow.name} />
-      <Settings open={settings} onClose={() => setSettings(false)} flow={flow} info={info} onChange={(patch) => onChange({ ...flow, graph, ...patch })} />
+      <Settings open={settings} onClose={() => setSettings(false)} flow={flow} info={info} onChange={(patch) => onChange({ ...flow, graph: root, ...patch })} />
       <Dialog
         open={confirm !== null}
         onOpenChange={(open) => !open && setConfirm(null)}

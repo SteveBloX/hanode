@@ -59,6 +59,9 @@ import {
   Split,
   SquareFunction,
   StickyNote,
+  Blocks,
+  LogIn,
+  ArrowRightFromLine,
   Superscript,
   TableProperties,
   Tally5,
@@ -159,6 +162,9 @@ const ICONS: Record<string, LucideIcon> = {
 
   output: LogOut,
   comment: StickyNote,
+  subflow: Blocks,
+  sub_input: LogIn,
+  sub_output: ArrowRightFromLine,
 };
 
 /** Repli pour un nœud ajouté côté Python sans icône dédiée. */

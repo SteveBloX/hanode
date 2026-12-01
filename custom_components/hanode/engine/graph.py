@@ -11,6 +11,9 @@ from .nodes_time import period_start
 from .values import parse_literal
 
 MAX_NODES = 300
+MAX_FLAT = 600
+MAX_DEPTH = 6
+SUBFLOW = "subflow"
 MAX_ACTION_STEPS = 200
 MAX_WAIT = 3600.0
 
@@ -36,7 +39,15 @@ def _config(node: dict) -> dict[str, Any]:
     return config
 
 
+def _output_ids(node: dict) -> set[str]:
+    if node["type"] == SUBFLOW:
+        return set(_boundary(node, "sub_output"))
+    return {o["id"] for o in NODES[node["type"]].outputs}
+
+
 def _input_ids(node: dict) -> set[str]:
+    if node["type"] == SUBFLOW:
+        return set(_boundary(node, "sub_input"))
     definition = NODES[node["type"]]
     ids = {item["id"] for item in definition.inputs}
     config = _config(node)
@@ -75,14 +86,73 @@ def topological_order(nodes: dict[str, dict], edges: list[dict]) -> list[str]:
     return order
 
 
-def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
-    """`strict` exige un graphe publiable ; l'aperçu accepte un graphe incomplet."""
-    if platform not in PLATFORMS and platform != AUTOMATION:
-        raise GraphError(f"Type d'entité inconnu : {platform}")
+def _inner(node: dict) -> dict:
+    graph = (node.get("config") or {}).get("graph")
+    return graph if isinstance(graph, dict) else {"nodes": [], "edges": []}
+
+
+def _boundary(node: dict, kind: str) -> list[str]:
+    """Identifiants des prises d'un sous-bloc : ses nœuds « entrée » ou « sortie »."""
+    return [n["id"] for n in _inner(node).get("nodes") or [] if n["type"] == kind]
+
+
+def _expand(graph: dict, depth: int = 0) -> tuple[dict, list[tuple[str, str, str]]]:
+    """Graphe sans sous-blocs, et alias (sous-bloc, sortie, nœud interne qui la porte).
+
+    Les nœuds d'un sous-bloc `s` deviennent `s/<id>` ; les liens qui entrent ou
+    sortent du sous-bloc se branchent sur ses prises d'entrée et de sortie.
+    """
+    nodes = graph.get("nodes") or []
+    if not any(n["type"] == SUBFLOW for n in nodes):
+        return graph, []
+    if depth >= MAX_DEPTH:
+        raise GraphError("Sous-blocs imbriqués trop profondément")
+    flat_nodes: list[dict] = []
+    flat_edges: list[dict] = []
+    aliases: list[tuple[str, str, str]] = []
+    ports: dict[str, tuple[set[str], set[str]]] = {}
+    for node in nodes:
+        if node["type"] != SUBFLOW:
+            flat_nodes.append(node)
+            continue
+        prefix = f"{node['id']}/"
+        outputs = _boundary(node, "sub_output")
+        ports[node["id"]] = (set(_boundary(node, "sub_input")), set(outputs))
+        inner, inner_aliases = _expand(_inner(node), depth + 1)
+        flat_nodes += [{**n, "id": prefix + n["id"]} for n in inner.get("nodes") or []]
+        flat_edges += [
+            {**e, "id": prefix + e["id"], "source": prefix + e["source"], "target": prefix + e["target"]}
+            for e in inner.get("edges") or []
+        ]
+        aliases += [(prefix + s, h, prefix + src) for s, h, src in inner_aliases]
+        aliases += [(node["id"], h, prefix + h) for h in outputs]
+    for edge in graph.get("edges") or []:
+        edge = dict(edge)
+        if edge["target"] in ports:
+            if edge["targetHandle"] not in ports[edge["target"]][0]:
+                continue
+            edge["target"], edge["targetHandle"] = f"{edge['target']}/{edge['targetHandle']}", "value"
+        if edge["source"] in ports:
+            if edge["sourceHandle"] not in ports[edge["source"]][1]:
+                continue
+            edge["source"], edge["sourceHandle"] = f"{edge['source']}/{edge['sourceHandle']}", "value"
+        flat_edges.append(edge)
+    return {"nodes": flat_nodes, "edges": flat_edges}, aliases
+
+
+def flatten(graph: dict) -> dict:
+    """Le graphe tel que le calcule le moteur : sans sous-blocs."""
+    return _expand(graph)[0]
+
+
+def _check_graph(graph: dict, platform: str, depth: int) -> dict[tuple[str, str], bool]:
+    """Vérifie un graphe (et ses sous-blocs) ; retourne les entrées déjà reliées."""
     node_list = graph.get("nodes") or []
     edges = graph.get("edges") or []
     if len(node_list) > MAX_NODES:
         raise GraphError(f"Trop de nœuds (maximum {MAX_NODES})")
+    if depth > MAX_DEPTH:
+        raise GraphError("Sous-blocs imbriqués trop profondément")
     nodes: dict[str, dict] = {}
     for node in node_list:
         definition = NODES.get(node.get("type"))
@@ -90,11 +160,18 @@ def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
             raise GraphError(f"Type de nœud inconnu : {node.get('type')}")
         if definition.platforms and platform not in definition.platforms:
             raise GraphError(f"« {definition.label} » n'est pas disponible pour ce type d'entité")
-        if node["id"] in nodes:
+        if node["id"] in nodes or "/" in node["id"]:
             raise GraphError("Identifiants de nœuds en double")
+        if depth == 0 and node["type"] in ("sub_input", "sub_output"):
+            raise GraphError("Les entrées et sorties de sous-bloc se posent dans un sous-bloc")
+        if depth > 0 and (
+            node["type"] == "output"
+            or any(item["kind"] == "exec" for item in definition.inputs + definition.outputs)
+        ):
+            raise GraphError(f"« {definition.label} » ne peut pas se placer dans un sous-bloc")
         nodes[node["id"]] = node
 
-    taken: set[tuple[str, str]] = set()
+    taken: dict[tuple[str, str], bool] = {}
     for edge in edges:
         source, target = nodes.get(edge.get("source")), nodes.get(edge.get("target"))
         if source is None or target is None:
@@ -104,16 +181,33 @@ def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
         variadic = bool(target_def.variadic and VARIADIC_HANDLE.match(handle or ""))
         if not variadic and handle not in _input_ids(target):
             raise GraphError(f"Entrée inconnue sur « {target_def.label} »")
-        if source_handle not in {o["id"] for o in source_def.outputs}:
+        if source_handle not in _output_ids(source):
             raise GraphError(f"Sortie inconnue sur « {source_def.label} »")
         if _is_exec_output(source, source_handle) != _is_exec_input(target, handle):
             raise GraphError("Un lien d'action ne peut pas transporter une valeur")
         if not _is_exec_input(target, handle):
             if (target["id"], handle) in taken:
                 raise GraphError("Une entrée ne peut recevoir qu'un seul lien")
-            taken.add((target["id"], handle))
+            taken[(target["id"], handle)] = True
 
     topological_order(nodes, edges)
+    for node in node_list:
+        if node["type"] == SUBFLOW:
+            _check_graph(_inner(node), platform, depth + 1)
+    return taken
+
+
+def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
+    """`strict` exige un graphe publiable ; l'aperçu accepte un graphe incomplet."""
+    if platform not in PLATFORMS and platform != AUTOMATION:
+        raise GraphError(f"Type d'entité inconnu : {platform}")
+    node_list = graph.get("nodes") or []
+    taken = _check_graph(graph, platform, 0)
+    flat = flatten(graph)
+    if len(flat["nodes"]) > MAX_FLAT:
+        raise GraphError(f"Trop de nœuds au total (maximum {MAX_FLAT})")
+    # Une boucle peut passer par plusieurs sous-blocs.
+    topological_order({n["id"]: n for n in flat["nodes"]}, flat["edges"])
 
     outputs = [n for n in node_list if n["type"] == "output"]
     if len(outputs) > 1:
@@ -127,7 +221,7 @@ def validate(graph: dict, platform: str, *, strict: bool = True) -> None:
 
 def referenced_entities(graph: dict) -> set[str]:
     found: set[str] = set()
-    for node in graph.get("nodes") or []:
+    for node in flatten(graph).get("nodes") or []:
         config = node.get("config") or {}
         if node["type"] in ("entity", "entity_info") and config.get("entity_id"):
             found.add(config["entity_id"])
@@ -135,11 +229,11 @@ def referenced_entities(graph: dict) -> set[str]:
             found.update(config.get("entity_ids") or [])
     return found
 
-
 class Plan:
     """Graphe préparé une fois : évite de refaire l'analyse à chaque évaluation."""
 
     def __init__(self, graph: dict) -> None:
+        graph, self.aliases = _expand(graph)
         nodes = {node["id"]: node for node in graph.get("nodes") or []}
         edges = graph.get("edges") or []
         incoming: dict[str, list[dict]] = {node_id: [] for node_id in nodes}
@@ -212,6 +306,13 @@ class Plan:
         for node_id in list(ctx.state):
             if node_id not in self.node_ids or not ctx.state[node_id]:
                 del ctx.state[node_id]
+        # Un sous-bloc rend ses sorties et signale l'erreur d'un de ses nœuds.
+        for block, handle, source in self.aliases:
+            outputs.setdefault(block, {})[handle] = outputs.get(source, {}).get("value")
+        for block in {block for block, _, _ in self.aliases}:
+            inside = next((msg for key, msg in errors.items() if key.startswith(f"{block}/")), None)
+            if inside:
+                errors[block] = f"Dans le sous-bloc : {inside}"
         return outputs, errors
 
 
@@ -267,6 +368,12 @@ def subgraph(graph: dict, wanted: set[str]) -> dict:
     for edge in edges:
         sources[edge["target"]].append(edge["source"])
     output = next((i for i, node in nodes.items() if node["type"] == "output"), None)
+
+    def loops_back(node: dict) -> bool:
+        if node["type"] == "current_value":
+            return True
+        return node["type"] == SUBFLOW and any(loops_back(n) for n in _inner(node).get("nodes") or [])
+
     needed: set[str] = set()
     stack = [node_id for node_id in wanted if node_id in nodes]
     while stack:
@@ -276,7 +383,7 @@ def subgraph(graph: dict, wanted: set[str]) -> dict:
         needed.add(node_id)
         stack.extend(sources[node_id])
         # « Valeur actuelle » reboucle sur la sortie de l'entité.
-        if nodes[node_id]["type"] == "current_value" and output is not None:
+        if loops_back(nodes[node_id]) and output is not None:
             stack.append(output)
     return {
         "nodes": [node for node_id, node in nodes.items() if node_id in needed],
@@ -286,7 +393,7 @@ def subgraph(graph: dict, wanted: set[str]) -> dict:
 def unseeded(graph: dict, state: dict, now) -> dict[str, Any]:
     """Intégrales encore sans mémoire à reprendre de l'historique : {nœud: début}."""
     found = {}
-    for node in graph.get("nodes") or []:
+    for node in flatten(graph).get("nodes") or []:
         if node["type"] == "integral" and node["id"] not in state:
             config = _config(node)
             if config["history"]:
@@ -421,6 +528,7 @@ __all__ = [
     "COMMANDABLE",
     "GraphError",
     "evaluate",
+    "flatten",
     "persistent_state",
     "referenced_entities",
     "result_of",

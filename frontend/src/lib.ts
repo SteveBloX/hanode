@@ -87,6 +87,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
   event: "#f43f5e",
   action: "#f97316",
   output: "#64748b",
+  sub: "#06b6d4",
   note: "#f59e0b",
 };
 

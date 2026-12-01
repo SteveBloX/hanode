@@ -25,7 +25,7 @@ async def async_seed(hass: HomeAssistant, flow: dict, starts: dict[str, datetime
         start = max(begin.timestamp(), end - MAX_HISTORY_SPAN)
         if end - start < 1:
             continue
-        graph = engine.subgraph(flow["graph"], wanted)
+        graph = engine.subgraph(engine.flatten(flow["graph"]), wanted)
         try:
             history = await _load_history(hass, sorted(engine.referenced_entities(graph)), start, end)
 

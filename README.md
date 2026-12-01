@@ -85,6 +85,14 @@ Plusieurs déclencheurs peuvent mener à la même suite d'actions, et chaque dé
 - Les automatisations sont stockées dans `.storage/hanode.automations`. Le journal n'est pas conservé au redémarrage.
 - « Historique » fonctionne aussi : il rejoue les calculs (conditions, signaux) sur le passé, pour comprendre pourquoi un déclencheur est parti ou non. Aucune action n'est exécutée.
 
+### Sous-blocs
+
+Pour un schéma complexe, rangez une partie du graphe dans un **sous-bloc** nommé (par exemple « Batterie > 80 % »). Sélectionnez des nœuds puis cliquez sur **Regrouper** : les liens qui entrent ou sortent deviennent les entrées et les sorties du sous-bloc. Double-clic (ou « Ouvrir ») pour entrer dedans, « Retour » ou le fil d'Ariane pour remonter. Les valeurs en direct restent visibles à l'intérieur.
+
+Le bouton en forme de flèche dans l'en-tête d'un nœud **replie ses réglages** (utile pour Tempo une fois les prix saisis) : seules les entrées et les sorties restent affichées.
+
+Un sous-bloc porte n'importe quel type de valeur. Il se renomme, peut en contenir d'autres, et se copie d'une entité à l'autre avec `Ctrl+C` / `Ctrl+V`. Il ne contient que des valeurs : pas de déclencheurs ni d'actions.
+
 ### Intégrale et historique
 
 À la création d'une intégrale, le cumul est reconstitué depuis le début de la période en cours (la journée si la remise à zéro est « Jamais ») à partir de l'historique de Home Assistant. L'option « Reprendre l'historique à la création » permet de partir de zéro.

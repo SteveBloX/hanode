@@ -712,3 +712,41 @@ def test_simulate_accepts_automation_graphs():
     assert [f["outputs"]["c"]["result"] for f in frames] == [False, False, True]
     assert [f["outputs"]["t"]["_active"] for f in frames] == [False, False, True]
     assert all(f["result"] is None for f in frames)
+
+
+def sub(sub_id, name, inner_nodes, inner_edges):
+    node = n(sub_id, "subflow", name=name, graph={"nodes": inner_nodes, "edges": inner_edges})
+    return node
+
+
+def test_subflow():
+    # « Batterie > 80 % » : une entrée, une comparaison, une sortie.
+    inner = [n("in", "sub_input", name="Niveau"), n("cmp", "compare", b=80, operator="gt"), n("out", "sub_output", name="Vrai ?")]
+    inner_edges = [e("in", "cmp", "a", "value"), e("cmp", "out", "value", "result")]
+    block = sub("s", "Batterie > 80 %", inner, inner_edges)
+    graph = {"nodes": [n("c", "number_constant", value=90), block],
+             "edges": [e("c", "s", "in", "value")]}
+    engine.validate(graph, "sensor", strict=False)
+    outputs, errors, _ = run(graph)
+    assert not errors
+    assert outputs["s"]["out"] is True and outputs["s/cmp"]["result"] is True
+    graph["nodes"][0]["config"]["value"] = 50
+    assert run(graph)[0]["s"]["out"] is False
+    assert engine.referenced_entities({"nodes": [sub("s", "x", [n("e", "entity", entity_id="sensor.a")], [])], "edges": []}) == {"sensor.a"}
+
+    # Imbriqué, et un sous-bloc relié en aval.
+    outer = sub("t", "Enveloppe", [n("c2", "number_constant", value=90), block, n("o", "sub_output", name="Résultat")],
+                [e("c2", "s", "in", "value"), e("s", "o", "value", "out")])
+    nested = {"nodes": [outer, n("f", "not")], "edges": [e("t", "f", "a", "o")]}
+    engine.validate(nested, "sensor", strict=False)
+    result = run(nested)[0]
+    assert result["f"]["result"] is False and result["t"]["o"] is True
+
+    # Prises inconnues, boucles et contenu interdit sont refusés.
+    for bad in (
+        {"nodes": [block], "edges": [e("s", "s", "in", "inconnue")]},
+        {"nodes": [n("i", "sub_input", name="x")], "edges": []},
+        {"nodes": [sub("s", "x", [n("o", "output")], [])], "edges": []},
+    ):
+        with pytest.raises(engine.GraphError):
+            engine.validate(bad, "sensor", strict=False)

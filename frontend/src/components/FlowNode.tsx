@@ -7,9 +7,10 @@ import {
   useStore,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import { AlertTriangle, Copy, Play, Plus, StickyNote, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Copy, Play, Plus, StickyNote, X } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { CATEGORY_COLORS, cn, formatValue, isDuration, TYPE_COLORS, useHass, withUnit } from "../lib";
+import { portsOf } from "../subflow";
 import type { NodeDef, Param, Port, PortType, Preview, Shared } from "../types";
 import { Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
 import { NodeIcon } from "./NodeIcon";
@@ -27,6 +28,8 @@ export const EditorContext = createContext<{
   setShared: (group: string, key: string, value: any) => void;
   /** Automatisations : lance les actions d'un déclencheur (seulement une fois enregistré). */
   run?: { available: boolean; trigger: (nodeId: string) => void };
+  /** Ouvre un sous-bloc pour le modifier. */
+  open?: (nodeId: string) => void;
 }>({ defs: {}, preview: null, duplicate: () => {}, shared: {}, setShared: () => {} });
 
 export const defaultConfig = (def: NodeDef): Record<string, any> => ({
@@ -387,7 +390,7 @@ function ParamControl(props: ParamProps) {
 const letter = (index: number) => (index < 26 ? String.fromCharCode(65 + index) : `${index + 1}`);
 
 function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
-  const { defs, preview, duplicate, unit, shared, setShared, run } = useContext(EditorContext);
+  const { defs, preview, duplicate, unit, shared, setShared, run, open } = useContext(EditorContext);
   const { updateNodeData, deleteElements } = useReactFlow();
   const updateInternals = useUpdateNodeInternals();
   const connectedKey = useStore((state) =>
@@ -406,7 +409,11 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
   const used = [...connected, ...typed].map((h) => /^in(\d+)$/.exec(h)?.[1]).filter(Boolean).map(Number);
   const variadicCount = def?.variadic ? Math.max(2, (used.length ? Math.max(...used) + 1 : 0) + 1) : 0;
 
-  const handlesKey = `${variadicCount}|${JSON.stringify(config.attributes)}|${JSON.stringify(config.data?.map?.((r: any) => r.key))}`;
+  // Un sous-bloc prend ses prises dans le graphe qu'il contient.
+  const block = data.type === "subflow" ? portsOf(config.graph) : null;
+  const asPort = (p: { id: string; label: string }): Port => ({ id: p.id, label: p.label, type: "any", kind: "value", default: null, optional: false });
+  const collapsed = !!config.collapsed && !!def && def.params.length > 0;
+  const handlesKey = `${collapsed}|${JSON.stringify(block)}|${variadicCount}|${JSON.stringify(config.attributes)}|${JSON.stringify(config.data?.map?.((r: any) => r.key))}`;
   const measured = useRef(handlesKey);
   useEffect(() => {
     if (measured.current === handlesKey) return;
@@ -424,7 +431,8 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
   const error = preview?.errors[id] ?? preview?.runtime_errors?.[id];
   const outputs = preview?.outputs[id];
   const execInputs = def.inputs.filter((i) => i.kind === "exec");
-  const valueInputs = def.inputs.filter((i) => i.kind === "value");
+  const valueInputs = block ? block.inputs.map(asPort) : def.inputs.filter((i) => i.kind === "value");
+  const outputPorts = block ? block.outputs.map(asPort) : def.outputs;
   const result = data.type === "output" && preview?.result?.has_value ? preview.result : null;
 
   return (
@@ -435,11 +443,12 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
         error && "border-destructive",
         data.type === "output" && "w-72",
       )}
+      onDoubleClick={block ? () => open?.(id) : undefined}
     >
       <div className="group flex items-center gap-2 rounded-t-lg border-b px-3 py-2" style={{ background: `${color}14` }}>
         <NodeIcon type={def.type} category={def.category} />
         <Tooltip label={def.description}>
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{def.label}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-semibold">{block ? config.name || def.label : def.label}</span>
         </Tooltip>
         {error && (
           <Tooltip label={error}>
@@ -461,6 +470,17 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
           </Button>
         )}
         <span className={cn("flex opacity-0 transition-opacity group-hover:opacity-100", selected && "opacity-100")}>
+          {def.params.length > 0 && !block && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="nodrag size-6"
+              title={collapsed ? "Afficher les réglages" : "Replier les réglages"}
+              onClick={() => set("collapsed", collapsed ? undefined : true)}
+            >
+              {collapsed ? <ChevronDown /> : <ChevronUp />}
+            </Button>
+          )}
           {data.config.note === undefined && (
             <Button variant="ghost" size="icon-sm" className="nodrag size-6" title="Ajouter une note" onClick={() => set("note", "")}>
               <StickyNote />
@@ -505,7 +525,16 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
             onChange={(value) => set(`in${index}`, value)}
           />
         ))}
-        {def.params.length > 0 && (
+        {collapsed && (
+          <button
+            type="button"
+            className="nodrag mx-3 rounded-md bg-muted px-2 py-1 text-left text-[11px] text-muted-foreground hover:bg-accent"
+            onClick={() => set("collapsed", undefined)}
+          >
+            Réglages masqués · afficher
+          </button>
+        )}
+        {def.params.length > 0 && !collapsed && (
           <div className="flex flex-col gap-2 px-3 py-1">
             {def.params.map((param, index) => {
               const group = param.shared;
@@ -531,9 +560,16 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
             })}
           </div>
         )}
-        {def.outputs.length > 0 && data.type !== "output" && (
+        {block && (
+          <div className="px-3 pb-1">
+            <Button variant="outline" size="sm" className="nodrag w-full" onClick={() => open?.(id)}>
+              Ouvrir le sous-bloc
+            </Button>
+          </div>
+        )}
+        {outputPorts.length > 0 && data.type !== "output" && (
           <div className={cn("flex flex-col gap-1", (def.params.length > 0 || valueInputs.length > 0 || variadicCount > 0) && "mt-1 border-t pt-2")}>
-            {def.outputs.map((output) => (
+            {outputPorts.map((output) => (
               <OutputRow key={output.id} port={output} value={outputs?.[output.id]} hasPreview={!!outputs} />
             ))}
           </div>

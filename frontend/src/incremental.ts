@@ -1,8 +1,6 @@
 /* Ne rejouer que ce qui a changé, puis fusionner avec le rejeu précédent. */
+import { allNodes, nodeLogic } from "./subflow";
 import type { Graph, HistoryData, HistoryFrame } from "./types";
-
-/** La note d'un nœud ne change pas son calcul. */
-export const withoutNote = ({ note, ...config }: Record<string, any>) => config;
 
 /** Empreinte de tout ce qui détermine le calcul d'un nœud (pas sa position). */
 export function signatures(graph: Graph): Record<string, string> {
@@ -12,7 +10,7 @@ export function signatures(graph: Graph): Record<string, string> {
         .filter((edge) => edge.target === node.id)
         .map((edge) => `${edge.targetHandle}<${edge.source}.${edge.sourceHandle}`)
         .sort();
-      return [node.id, JSON.stringify([node.type, withoutNote(node.config), inputs])];
+      return [node.id, JSON.stringify([nodeLogic(node), inputs])];
     }),
   );
 }
@@ -28,7 +26,7 @@ export function affectedNodes(graph: Graph, previous: Record<string, string>, ne
     graph.edges.filter((edge) => edge.source === id).forEach((edge) => stack.push(edge.target));
     // La sortie alimente en retour les nœuds « Valeur actuelle ».
     if (graph.nodes.find((n) => n.id === id)?.type === "output") {
-      graph.nodes.filter((n) => n.type === "current_value").forEach((n) => stack.push(n.id));
+      graph.nodes.filter((n) => allNodes({ nodes: [n], edges: [] }).some((x) => x.type === "current_value")).forEach((n) => stack.push(n.id));
     }
   }
   return [...affected];
@@ -48,10 +46,12 @@ export function mergeHistory(old: HistoryData, patch: HistoryData | null, graph:
   const alive = new Set(graph.nodes.map((n) => n.id));
   const computed = new Set(patch?.nodes ?? []);
   const output = graph.nodes.find((n) => n.type === "output")?.id;
-  const stale = (id: string) => !alive.has(id) || computed.has(id);
+  // Les nœuds d'un sous-bloc (« bloc/nœud ») suivent le sous-bloc.
+  const root = (id: string) => id.split("/")[0];
+  const stale = (id: string) => !alive.has(root(id)) || computed.has(root(id));
   const resultStale = !output || computed.has(output);
   const entities = new Set(
-    graph.nodes.flatMap((n) => [n.config.entity_id, ...(n.config.entity_ids ?? [])]).filter(Boolean),
+    allNodes(graph).flatMap((n) => [n.config.entity_id, ...(n.config.entity_ids ?? [])]).filter(Boolean),
   );
 
   const frames: HistoryFrame[] = old.frames.map((frame, i) => {
@@ -68,7 +68,7 @@ export function mergeHistory(old: HistoryData, patch: HistoryData | null, graph:
     };
   });
 
-  const template = graph.nodes.some((n) => n.type === "jinja");
+  const template = allNodes(graph).some((n) => n.type === "jinja");
   const warnings = [...old.warnings, ...(patch?.warnings ?? [])].filter((warning) =>
     warning.startsWith("Les templates") ? template : [...entities].some((id) => warning.endsWith(` ${id}`)),
   );
