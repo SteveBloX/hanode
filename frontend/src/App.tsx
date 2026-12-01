@@ -1,6 +1,7 @@
-import { Bot, Menu, Plus, Search, Workflow } from "lucide-react";
+import { Bot, Box, Menu, Plus, Search, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Editor, snapshot } from "./components/Editor";
+import { useEntityDrag } from "./entityDrag";
 import { AUTOMATION_META, ago, callWS, cn, errorText, kindMeta, PLATFORMS, shortState, uid, useHass } from "./lib";
 import type { Flow, Graph, Info, JournalEntry, Platform, Shared } from "./types";
 import { Badge, Button, Dialog, Field, Input, TooltipProvider } from "./ui";
@@ -193,6 +194,7 @@ function FlowList({
   onMenu: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const drag = useEntityDrag();
   const states = useHass((hass) => hass.states);
   const filtered = drafts
     .filter((d) => tabOf(d.flow) === tab)
@@ -205,7 +207,8 @@ function FlowList({
       <button
         key={draft.key}
         type="button"
-        onClick={() => onSelect(draft.key)}
+        onPointerDown={(event) => draft.flow.entity_id && drag.start(draft.flow.entity_id, draft.flow.name, event)}
+        onClick={() => !drag.wasDragged() && onSelect(draft.key)}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent",
           draft.key === selected && "bg-accent font-medium",
@@ -226,6 +229,15 @@ function FlowList({
 
   return (
     <nav className={cn("flex w-72 shrink-0 flex-col border-r bg-card", className)}>
+      {drag.ghost && (
+        <div
+          className="pointer-events-none fixed z-50 flex items-center gap-2 rounded-md border bg-popover px-2 py-1.5 text-[13px] shadow-lg"
+          style={{ left: drag.ghost.x + 8, top: drag.ghost.y + 8 }}
+        >
+          <Box className="size-4 text-muted-foreground" />
+          {drag.ghost.label}
+        </div>
+      )}
       <div className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
         {narrow && (
           <Button variant="ghost" size="icon" onClick={onMenu} title="Menu Home Assistant">

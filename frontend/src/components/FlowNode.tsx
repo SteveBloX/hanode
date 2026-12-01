@@ -7,7 +7,7 @@ import {
   useStore,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import { AlertTriangle, Copy, Play, Plus, X } from "lucide-react";
+import { AlertTriangle, Copy, Play, Plus, StickyNote, X } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { CATEGORY_COLORS, cn, formatValue, isDuration, TYPE_COLORS, useHass, withUnit } from "../lib";
 import type { NodeDef, Param, Port, PortType, Preview, Shared } from "../types";
@@ -306,6 +306,27 @@ function Days({ value, onChange }: { value: number[]; onChange: (value: number[]
   );
 }
 
+/** Note libre affichée sous le titre ; vide, elle disparaît. */
+function NodeNote({ value, onChange }: { value: string; onChange: (value: string | undefined) => void }) {
+  return (
+    <div className="flex items-start gap-1 border-b bg-amber-500/10 px-3 py-1.5">
+      <textarea
+        autoFocus={value === ""}
+        aria-label="Note"
+        rows={1}
+        className="nodrag nowheel min-h-5 flex-1 resize-none bg-transparent text-xs outline-none [field-sizing:content] placeholder:text-muted-foreground"
+        placeholder="Écrire une note…"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={() => !value.trim() && onChange(undefined)}
+      />
+      <Button variant="ghost" size="icon-sm" className="nodrag size-5 shrink-0" title="Retirer la note" onClick={() => onChange(undefined)}>
+        <X />
+      </Button>
+    </div>
+  );
+}
+
 function ParamControl(props: ParamProps) {
   const { param, config, set } = props;
   const value = config[param.id];
@@ -440,6 +461,11 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
           </Button>
         )}
         <span className={cn("flex opacity-0 transition-opacity group-hover:opacity-100", selected && "opacity-100")}>
+          {data.config.note === undefined && (
+            <Button variant="ghost" size="icon-sm" className="nodrag size-6" title="Ajouter une note" onClick={() => set("note", "")}>
+              <StickyNote />
+            </Button>
+          )}
           {data.type !== "output" && (
             <Button variant="ghost" size="icon-sm" className="nodrag size-6" title="Dupliquer" onClick={() => duplicate(id)}>
               <Copy />
@@ -451,6 +477,9 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
         </span>
       </div>
 
+      {typeof data.config.note === "string" && (
+        <NodeNote value={data.config.note} onChange={(note) => set("note", note)} />
+      )}
       <div className="flex flex-col gap-1 py-2">
         {execInputs.map((input) => (
           <InputRow key={input.id} port={input} connected label={input.label || "Exécuter"} value={null} />

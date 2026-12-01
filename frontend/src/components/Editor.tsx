@@ -40,6 +40,8 @@ import { formatTime, HistoryBar, useTimeline } from "./History";
 import { PastStates } from "./pickers";
 import { NodeSearch, Palette } from "./Palette";
 import { RemovableEdge } from "./RemovableEdge";
+import { DROP_ENTITY, type DropEntity } from "../entityDrag";
+import { withoutNote } from "../incremental";
 import { autoLayout } from "../layout";
 import { COMMENT_SIZE, CommentNode } from "./CommentNode";
 import { Journal } from "./Journal";
@@ -165,7 +167,7 @@ function EditorInner(props: EditorProps) {
 
   // La position des nœuds ne change pas le résultat.
   const logicKey = JSON.stringify([
-    graph.nodes.filter((n) => n.type !== "comment").map((n) => [n.id, n.type, n.config]),
+    graph.nodes.filter((n) => n.type !== "comment").map((n) => [n.id, n.type, withoutNote(n.config)]),
     graph.edges,
     flow.options,
     props.sharedVersion,
@@ -242,7 +244,12 @@ function EditorInner(props: EditorProps) {
     return screenToFlowPosition({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
   };
 
-  const addNode = (type: string, position?: { x: number; y: number }, from?: NonNullable<typeof search>["from"]) => {
+  const addNode = (
+    type: string,
+    position?: { x: number; y: number },
+    from?: NonNullable<typeof search>["from"],
+    config?: Record<string, any>,
+  ) => {
     const def = defs[type];
     if (type === "output" && nodes.some((n) => n.data.type === "output")) return;
     const base = position ?? center();
@@ -251,7 +258,7 @@ function EditorInner(props: EditorProps) {
       id: uid(),
       ...appearance(type),
       position: { x: base.x - (position ? 0 : 128) + offset, y: base.y - (position ? 20 : 80) + offset },
-      data: { type, config: defaultConfig(def) },
+      data: { type, config: { ...defaultConfig(def), ...config } },
       selected: true,
     };
     setNodes((current) => [...current.map((n) => ({ ...n, selected: false })), node]);
@@ -409,6 +416,18 @@ function EditorInner(props: EditorProps) {
     const point = screenToFlowPosition({ x, y });
     addNode(type, { x: point.x - 128, y: point.y - 20 });
   };
+
+  // Une entité glissée depuis la liste devient un nœud « Entité » prérempli.
+  useEffect(() => {
+    const drop = (event: Event) => {
+      const { entityId, x, y } = (event as CustomEvent<DropEntity>).detail;
+      if (entityId === flow.entity_id || !wrapper.current?.contains(document.elementFromPoint(x, y))) return;
+      const point = screenToFlowPosition({ x, y });
+      addNode("entity", { x: point.x - 128, y: point.y - 20 }, undefined, { entity_id: entityId });
+    };
+    window.addEventListener(DROP_ENTITY, drop);
+    return () => window.removeEventListener(DROP_ENTITY, drop);
+  });
 
   const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
   // Seuls les capteurs et les nombres portent une unité.

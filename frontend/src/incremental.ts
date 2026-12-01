@@ -1,6 +1,9 @@
 /* Ne rejouer que ce qui a changé, puis fusionner avec le rejeu précédent. */
 import type { Graph, HistoryData, HistoryFrame } from "./types";
 
+/** La note d'un nœud ne change pas son calcul. */
+export const withoutNote = ({ note, ...config }: Record<string, any>) => config;
+
 /** Empreinte de tout ce qui détermine le calcul d'un nœud (pas sa position). */
 export function signatures(graph: Graph): Record<string, string> {
   return Object.fromEntries(
@@ -9,7 +12,7 @@ export function signatures(graph: Graph): Record<string, string> {
         .filter((edge) => edge.target === node.id)
         .map((edge) => `${edge.targetHandle}<${edge.source}.${edge.sourceHandle}`)
         .sort();
-      return [node.id, JSON.stringify([node.type, node.config, inputs])];
+      return [node.id, JSON.stringify([node.type, withoutNote(node.config), inputs])];
     }),
   );
 }

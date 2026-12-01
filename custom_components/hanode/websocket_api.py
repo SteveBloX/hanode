@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import asyncio
-from functools import partial
 import time
 from typing import Any
 
@@ -318,29 +317,31 @@ async def _load_history(
         raise engine.GraphError("L'historique de Home Assistant (recorder) n'est pas activé")
     from homeassistant.components.recorder import get_instance, history
 
-    states = await get_instance(hass).async_add_executor_job(
-        partial(
-            history.get_significant_states,
+    def read() -> dict[str, list[tuple[float, engine.StateInfo]]]:
+        # Le format compact évite de créer un objet State par mesure : un capteur
+        # rapide en enregistre des dizaines de milliers par jour.
+        states = history.get_significant_states(
             hass,
             dt_util.utc_from_timestamp(start),
             dt_util.utc_from_timestamp(end),
             entity_ids,
             include_start_time_state=True,
             significant_changes_only=False,
+            compressed_state_format=True,
         )
-    )
-    loaded = {
-        entity_id: [
-            (
-                max(start, state.last_updated.timestamp()),
-                engine.StateInfo(
-                    state.state, dict(state.attributes), state.last_changed.timestamp()
-                ),
-            )
-            for state in rows
-        ]
-        for entity_id, rows in states.items()
-    }
+        return {
+            entity_id: [
+                (
+                    max(start, row["lu"]),
+                    engine.StateInfo(row["s"], row.get("a") or {}, row.get("lc", row["lu"])),
+                )
+                for row in rows
+            ]
+            for entity_id, rows in states.items()
+        }
+
+    # La conversion se fait aussi hors de la boucle principale.
+    loaded = await get_instance(hass).async_add_executor_job(read)
     hass.data[HISTORY_CACHE] = ((start, end), set(entity_ids), loaded)
     return loaded
 
