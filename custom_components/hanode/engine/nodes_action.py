@@ -1,8 +1,8 @@
-"""Actions déclenchées par les entités commandables (exécutées par `graph.run_event`)."""
+"""Actions des entités commandables et des automatisations (exécutées par `graph.run_from`)."""
 
 from __future__ import annotations
 
-from .base import COMMANDABLE, NODES, NodeDef, exec_port, param, port
+from .base import ACTIONABLE, NODES, NodeDef, exec_port, param, port
 
 THEN = port("then", "Ensuite", "exec", kind="exec")
 
@@ -11,7 +11,7 @@ def _action(type_, category, label, description, inputs, outputs, params=(), var
     NODES[type_] = NodeDef(
         type_, category, label, description,
         inputs=list(inputs), outputs=list(outputs), params=list(params),
-        variadic=variadic, platforms=COMMANDABLE,
+        variadic=variadic, platforms=ACTIONABLE,
     )
 
 

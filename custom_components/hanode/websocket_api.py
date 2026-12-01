@@ -29,7 +29,22 @@ from .runtime import build_context
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for command in (ws_info, ws_list, ws_save, ws_delete, ws_reset, ws_preview, ws_history, ws_settings):
+    for command in (
+        ws_info,
+        ws_list,
+        ws_save,
+        ws_delete,
+        ws_reset,
+        ws_preview,
+        ws_history,
+        ws_settings,
+        ws_automations_list,
+        ws_automations_save,
+        ws_automations_delete,
+        ws_automations_enable,
+        ws_automations_run,
+        ws_automations_journal,
+    ):
         websocket_api.async_register_command(hass, command)
 
 
@@ -156,7 +171,8 @@ def ws_preview(hass, connection, msg) -> None:
         manager = _manager(hass)
         graph = flow.get("graph") or {"nodes": [], "edges": []}
         engine.validate(graph, flow.get("platform"), strict=False)
-        runtime = manager.runtimes.get(flow.get("id") or "")
+        flow_id = flow.get("id") or ""
+        runtime = manager.runtimes.get(flow_id) or manager.automations.get(flow_id)
         ctx = build_context(
             hass,
             {"options": flow.get("options") or {}},
@@ -180,6 +196,105 @@ def ws_preview(hass, connection, msg) -> None:
             }
         ),
     )
+
+# --- Automatisations ----------------------------------------------------------
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "hanode/automations/list"})
+@callback
+def ws_automations_list(hass, connection, msg) -> None:
+    try:
+        manager = _manager(hass)
+    except engine.GraphError as err:
+        _send_error(connection, msg, err)
+        return
+    connection.send_result(
+        msg["id"], [manager.describe_automation(automation_id) for automation_id in manager.automations]
+    )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hanode/automations/save", vol.Required("automation"): dict}
+)
+@websocket_api.async_response
+async def ws_automations_save(hass, connection, msg) -> None:
+    try:
+        result = await _manager(hass).async_save_automation(msg["automation"])
+    except (engine.GraphError, vol.Invalid, ValueError) as err:
+        _send_error(connection, msg, err)
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hanode/automations/delete", vol.Required("automation_id"): str}
+)
+@websocket_api.async_response
+async def ws_automations_delete(hass, connection, msg) -> None:
+    try:
+        await _manager(hass).async_delete_automation(msg["automation_id"])
+    except engine.GraphError as err:
+        _send_error(connection, msg, err)
+        return
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hanode/automations/enable",
+        vol.Required("automation_id"): str,
+        vol.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_automations_enable(hass, connection, msg) -> None:
+    try:
+        result = await _manager(hass).async_enable_automation(msg["automation_id"], msg["enabled"])
+    except engine.GraphError as err:
+        _send_error(connection, msg, err)
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "hanode/automations/run",
+        vol.Required("automation_id"): str,
+        vol.Required("node_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_automations_run(hass, connection, msg) -> None:
+    """Lance les actions d'un déclencheur sans attendre qu'il se produise."""
+    try:
+        runtime = _manager(hass).automations.get(msg["automation_id"])
+        if runtime is None:
+            raise engine.GraphError("Automatisation introuvable")
+        entry = await runtime.async_run_now(msg["node_id"])
+    except engine.GraphError as err:
+        _send_error(connection, msg, err)
+        return
+    connection.send_result(msg["id"], entry)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "hanode/automations/journal", vol.Required("automation_id"): str}
+)
+@callback
+def ws_automations_journal(hass, connection, msg) -> None:
+    try:
+        runtime = _manager(hass).automations.get(msg["automation_id"])
+    except engine.GraphError as err:
+        _send_error(connection, msg, err)
+        return
+    connection.send_result(msg["id"], list(runtime.journal) if runtime else [])
+
 
 HISTORY_FRAMES = 360
 MAX_HISTORY_SPAN = 31 * 86400

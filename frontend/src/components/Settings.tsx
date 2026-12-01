@@ -1,6 +1,12 @@
-import { PLATFORMS } from "../lib";
-import type { Flow, FlowOptions, Info } from "../types";
+import { kindMeta } from "../lib";
+import type { AutomationMode, Flow, FlowOptions, Info } from "../types";
 import { Button, Dialog, Field, Input, NumberInput, Select, Textarea } from "../ui";
+
+const MODES: { value: AutomationMode; label: string; help: string }[] = [
+  { value: "single", label: "Une seule exécution à la fois", help: "Un déclenchement qui arrive pendant une exécution est ignoré." },
+  { value: "restart", label: "Relancer", help: "Un nouveau déclenchement interrompt l'exécution en cours et repart de zéro." },
+  { value: "parallel", label: "En parallèle", help: "Les exécutions se chevauchent sans s'attendre." },
+];
 
 const UNITS = ["W", "kW", "Wh", "kWh", "V", "A", "°C", "°F", "%", "lx", "ppm", "hPa", "m", "km", "km/h", "L", "m³", "€", "ms", "s", "min", "h", "d"];
 
@@ -18,6 +24,8 @@ export function Settings({
   onChange: (patch: Partial<Flow>) => void;
 }) {
   const { platform, options } = flow;
+  const automation = platform === "automation";
+  const mode = MODES.find((m) => m.value === (flow.mode ?? "single"))!;
   const set = (patch: FlowOptions) => onChange({ options: { ...options, ...patch } });
   const classes = info.device_classes[platform];
   const choices = (values: string[]) => [{ value: "", label: "Aucune" }, ...values.map((v) => ({ value: v, label: v }))];
@@ -28,15 +36,22 @@ export function Settings({
       side
       open={open}
       onOpenChange={(value) => !value && onClose()}
-      title="Réglages de l'entité"
-      description={`${PLATFORMS[platform].label} · enregistrez pour appliquer.`}
+      title={automation ? "Réglages de l'automatisation" : "Réglages de l'entité"}
+      description={`${kindMeta(platform).label} · enregistrez pour appliquer.`}
     >
       <Field label="Nom">
         <Input value={flow.name} onChange={(event) => onChange({ name: event.target.value })} />
       </Field>
-      <Field label="Icône" help="Nom Material Design, ex. mdi:flash">
-        <Input value={options.icon ?? ""} placeholder="mdi:…" onChange={(event) => set({ icon: event.target.value })} />
-      </Field>
+      {automation && (
+        <Field label="Si elle se déclenche pendant qu'elle s'exécute" help={mode.help}>
+          <Select value={mode.value} onChange={(value) => onChange({ mode: value as AutomationMode })} options={MODES} />
+        </Field>
+      )}
+      {!automation && (
+        <Field label="Icône" help="Nom Material Design, ex. mdi:flash">
+          <Input value={options.icon ?? ""} placeholder="mdi:…" onChange={(event) => set({ icon: event.target.value })} />
+        </Field>
+      )}
       {classes && (
         <Field label="Classe d'appareil">
           <Select value={options.device_class ?? ""} onChange={(v) => set({ device_class: v || null })} options={choices(classes)} />
@@ -107,9 +122,11 @@ export function Settings({
           </Field>
         </div>
       )}
-      <Field label="Intervalle de recalcul (s)" help="Pour les nœuds liés au temps (intégrale, fenêtre glissante…).">
-        <NumberInput value={options.update_interval} placeholder="10" onChange={(v) => set({ update_interval: v })} />
-      </Field>
+      {!automation && (
+        <Field label="Intervalle de recalcul (s)" help="Pour les nœuds liés au temps (intégrale, fenêtre glissante…).">
+          <NumberInput value={options.update_interval} placeholder="10" onChange={(v) => set({ update_interval: v })} />
+        </Field>
+      )}
       <Button className="mt-auto" onClick={onClose}>
         Fermer
       </Button>

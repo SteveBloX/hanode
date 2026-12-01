@@ -250,7 +250,8 @@ def test_actions():
 def test_every_node_evaluates_with_defaults():
     for type_, definition in engine.NODES.items():
         outputs, errors, _ = run({"nodes": [n("x", type_)], "edges": []})
-        assert "x" not in errors or type_ in ("jinja", "divide", "map_range"), (type_, errors)
+        # Un déclencheur sans entité choisie est signalé sur son nœud.
+        assert "x" not in errors or type_ in ("jinja", "divide", "map_range", "when_state", "when_number"), (type_, errors)
 
 def test_variadic_constants():
     graph = {
@@ -399,3 +400,315 @@ def test_seed_integral():
     end = start.timestamp() + 7200
     asyncio.run(engine.simulate(graph, {}, start.timestamp(), end, [end], make_context, memory))
     assert memory["i"]["total"] == pytest.approx(200)
+
+
+# --- Automatisations ---------------------------------------------------------
+
+
+class Watcher:
+    """Rejoue un graphe d'automatisation comme le fait le runtime : états, réveils, actions."""
+
+    def __init__(self, graph, states, start=0):
+        engine.validate(graph, "automation")
+        self.graph = graph
+        self.states = {key: str(value) for key, value in states.items()}
+        self.tracker = engine.TriggerTracker(graph)
+        self.memory = {}
+        self.calls = []
+        self.trace = []
+        self.fired = []
+        self.now = START.timestamp() + start
+        self.look(self.now)
+
+    def look(self, when):
+        ctx = engine.EvalContext(
+            now=when,
+            local_now=datetime.fromtimestamp(when, timezone.utc),
+            get_state=lambda i: engine.StateInfo(self.states[i], {}, 0) if i in self.states else None,
+            state=self.memory,
+        )
+        outputs, _ = engine.evaluate(self.graph, ctx)
+        for node_id in self.tracker.update(ctx, outputs):
+            self.fired.append(node_id)
+            self.run(node_id, ctx)
+
+    def run(self, node_id, ctx):
+        async def call(domain, service, data, targets):
+            self.calls.append(f"{domain}.{service}:{','.join(targets)}")
+            if domain == "switch":
+                for target in targets:
+                    self.states[target] = "on" if service == "turn_on" else "off"
+
+        async def sleep(seconds):
+            pass
+
+        asyncio.run(
+            engine.run_from(
+                self.graph, [node_id], lambda: engine.evaluate(self.graph, ctx)[0], call, sleep, self.trace.append
+            )
+        )
+
+    def at(self, seconds, **changes):
+        """Avance à `seconds` après le départ : réveils intermédiaires puis nouveaux états."""
+        target = START.timestamp() + seconds
+        while self.tracker.wake is not None and self.now < self.tracker.wake <= target:
+            self.now = self.tracker.wake
+            self.look(self.now)
+        self.states.update({key: str(value) for key, value in changes.items()})
+        self.now = target
+        self.look(target)
+        return self
+
+
+def automation(*nodes, edges=()):
+    return {"nodes": list(nodes), "edges": list(edges)}
+
+
+def test_trigger_state_change_with_duration():
+    graph = automation(
+        n("t", "when_state", entity_id="binary_sensor.door", from_state="off", to_state="on", duration=30),
+        n("s", "call_service", service="light.turn_on", target=["light.hall"]),
+        edges=[e("t", "s", "exec", "exec")],
+    )
+    watch = Watcher(graph, {"binary_sensor.door": "off"})
+    watch.at(10, **{"binary_sensor.door": "on"})
+    assert watch.fired == []
+    # Referme avant la fin : rien.
+    watch.at(20, **{"binary_sensor.door": "off"}).at(100)
+    assert watch.fired == []
+    watch.at(110, **{"binary_sensor.door": "on"}).at(140)
+    assert watch.fired == ["t"]
+    assert watch.calls == ["light.turn_on:light.hall"]
+    # Un changement qui n'est pas « off → on » ne déclenche pas.
+    watch.at(200, **{"binary_sensor.door": "unavailable"}).at(300)
+    assert watch.fired == ["t"]
+
+
+def test_trigger_state_ignores_appearing_entities():
+    graph = automation(n("t", "when_state", entity_id="sensor.x"), n("s", "call_service", service="a.b"),
+                       edges=[e("t", "s", "exec", "exec")])
+    watch = Watcher(graph, {})
+    watch.at(10, **{"sensor.x": "1"})
+    assert watch.fired == []
+    watch.at(20, **{"sensor.x": "2"})
+    assert watch.fired == ["t"]
+
+
+def test_trigger_number_crosses_threshold():
+    graph = automation(n("t", "when_number", entity_id="sensor.p", below=-1600, duration=300))
+    watch = Watcher(graph, {"sensor.p": 0})
+    watch.at(10, **{"sensor.p": -2000})
+    assert watch.tracker.wake == START.timestamp() + 310
+    watch.at(100, **{"sensor.p": -100})
+    watch.at(200, **{"sensor.p": -2000}).at(400)
+    assert watch.fired == []
+    watch.at(600)
+    assert watch.fired == ["t"]
+    # Une seule fois par franchissement.
+    watch.at(900)
+    assert watch.fired == ["t"]
+    watch.at(1000, **{"sensor.p": 0}).at(1100, **{"sensor.p": -3000}).at(1500)
+    assert watch.fired == ["t", "t"]
+
+
+def test_trigger_number_already_true_does_not_fire():
+    watch = Watcher(automation(n("t", "when_number", entity_id="sensor.p", above=10)), {"sensor.p": 50})
+    watch.at(60)
+    assert watch.fired == []
+    watch.at(70, **{"sensor.p": "unavailable"}).at(80, **{"sensor.p": 50})
+    assert watch.fired == ["t"]
+
+
+def test_trigger_time_with_days():
+    # Le 14 mars 2026 est un samedi.
+    graph = automation(n("t", "when_time", time="12:00:30", days=[6]))
+    watch = Watcher(graph, {})
+    assert watch.tracker.wake == START.timestamp() + 30
+    watch.at(29)
+    assert watch.fired == []
+    watch.at(31)
+    assert watch.fired == ["t"]
+    # Pas de second déclenchement le jour même, ni le dimanche (jour non choisi).
+    watch.at(3600).at(86400 + 40)
+    assert watch.fired == ["t"]
+    # Le samedi suivant.
+    watch.at(7 * 86400 + 40)
+    assert watch.fired == ["t", "t"]
+
+
+def test_trigger_when_true():
+    graph = automation(
+        n("c", "compare", operator="gt", b=100),
+        n("t", "when_true", duration=20),
+        n("s", "call_service", service="a.b"),
+        edges=[e("c", "t", "condition"), e("t", "s", "exec", "exec")],
+    )
+    graph["nodes"].append(n("v", "entity", entity_id="sensor.v"))
+    graph["edges"].append(e("v", "c", "a", "value"))
+    watch = Watcher(graph, {"sensor.v": 5})
+    watch.at(10, **{"sensor.v": 500}).at(25)
+    assert watch.fired == []
+    watch.at(40)
+    assert watch.fired == ["t"]
+    assert watch.calls == ["a.b:"]
+
+
+def test_trigger_validation():
+    with pytest.raises(engine.GraphError, match="déclencheur"):
+        engine.validate({"nodes": [n("s", "call_service")], "edges": []}, "automation")
+    # Les déclencheurs d'automatisation n'existent pas pour les entités.
+    with pytest.raises(engine.GraphError, match="disponible"):
+        engine.validate({"nodes": [n("t", "when_time")], "edges": []}, "sensor", strict=False)
+    outputs, errors, _ = run({"nodes": [n("t", "when_state")], "edges": []})
+    assert "entité" in errors["t"]
+    outputs, errors, _ = run({"nodes": [n("t", "when_number", entity_id="a.b")], "edges": []})
+    assert "Renseignez" in errors["t"]
+    outputs, errors, _ = run({"nodes": [n("t", "when_time", time="25:00")], "edges": []})
+    assert "invalide" in errors["t"]
+    # Mal réglé : ignoré par le suivi, sans casser les autres.
+    tracker = engine.TriggerTracker(automation(n("t", "when_number", entity_id="a.b"), n("u", "when_time")))
+    assert list(tracker.ignored) == ["t"]
+
+
+def test_automation_journal_trace():
+    graph = automation(
+        n("t", "when_time", time="12:00:10"),
+        n("b", "branch"),
+        n("c", "bool_constant", value=True),
+        n("w", "wait", seconds=5),
+        n("s", "call_service", service="switch.turn_on", target=["switch.a", "switch.b"]),
+        edges=[
+            e("t", "b", "exec", "exec"),
+            e("c", "b", "condition", "value"),
+            e("b", "w", "exec", "true"),
+            e("w", "s", "exec", "then"),
+        ],
+    )
+    watch = Watcher(graph, {}).at(20)
+    assert watch.trace == ["Condition : vrai", "Attente de 5 s", "Appel de switch.turn_on sur switch.a, switch.b"]
+
+
+def test_cumulus_automation():
+    """L'automatisation « Optimisation surplus solaire » : sept déclencheurs, deux conditions."""
+    def entity(node_id, entity_id):
+        return n(node_id, "entity", entity_id=entity_id)
+
+    bilan, soc, conso = "sensor.bilan", "sensor.soc", "sensor.conso"
+    tempo, plein, cumulus = "sensor.tempo", "input_boolean.plein", "switch.cumulus"
+    graph = automation(
+        # Déclencheurs d'allumage.
+        n("surplus", "when_number", entity_id=bilan, below=-1600, duration=300),
+        n("batterie", "when_number", entity_id=soc, above=79, duration=120),
+        n("verif", "when_time", time="12:00:30"),
+        # Déclencheurs de coupure.
+        n("nuage", "when_number", entity_id=bilan, above=800, duration=300),
+        n("batterie_basse", "when_number", entity_id=soc, below=60, duration=120),
+        n("gros", "when_number", entity_id=conso, above=3500, duration=120),
+        n("fin", "when_time", time="18:00:00"),
+        # Conditions d'allumage.
+        entity("e_tempo", tempo), n("blanc", "compare", operator="eq", b="Blanc"),
+        n("bleu", "compare", operator="eq", b="Bleu"), n("couleur", "or"),
+        entity("e_bilan", bilan), n("sous", "compare", operator="lt", b=-1600),
+        entity("e_soc", soc), n("haute", "compare", operator="gt", b=79),
+        entity("e_plein", plein), n("vide", "compare", operator="eq", b="off"),
+        n("midi", "time_range", start="12:00", end="17:00"),
+        entity("e_cumulus", cumulus), n("eteint", "compare", operator="eq", b="off"),
+        n("allumer", "and"), n("si_allumer", "branch"),
+        # Conditions de coupure.
+        n("allume", "compare", operator="eq", b="on"),
+        n("apres_midi", "time_range", start="12:31", end="18:00"),
+        n("couper", "and"), n("si_couper", "branch"), n("si_allume", "branch"),
+        n("on", "call_service", service="switch.turn_on", target=[cumulus]),
+        n("off", "call_service", service="switch.turn_off", target=[cumulus]),
+        edges=[
+            e("e_tempo", "blanc", "a", "value"), e("e_tempo", "bleu", "a", "value"),
+            e("blanc", "couleur", "in0"), e("bleu", "couleur", "in1"),
+            e("e_bilan", "sous", "a", "value"), e("e_soc", "haute", "a", "value"),
+            e("e_plein", "vide", "a", "value"), e("e_cumulus", "eteint", "a", "value"),
+            e("couleur", "allumer", "in0"), e("sous", "allumer", "in1"), e("haute", "allumer", "in2"),
+            e("vide", "allumer", "in3"), e("midi", "allumer", "in4", "active"),
+            e("eteint", "allumer", "in5"), e("allumer", "si_allumer", "condition"),
+            e("e_cumulus", "allume", "a", "value"),
+            e("allume", "couper", "in0"), e("apres_midi", "couper", "in1", "active"),
+            e("couper", "si_couper", "condition"), e("allume", "si_allume", "condition"),
+            *[e(t, "si_allumer", "exec", "exec") for t in ("surplus", "batterie", "verif")],
+            *[e(t, "si_couper", "exec", "exec") for t in ("nuage", "batterie_basse", "gros")],
+            e("fin", "si_allume", "exec", "exec"),
+            e("si_allumer", "on", "exec", "true"),
+            e("si_couper", "off", "exec", "true"), e("si_allume", "off", "exec", "true"),
+        ],
+    )
+    watch = Watcher(
+        graph, {bilan: 0, soc: 85, conso: 500, tempo: "Bleu", plein: "off", cumulus: "off"}
+    )
+    # Surplus à 12:00:10 : à 12:00:30 la vérification horaire allume le cumulus.
+    watch.at(10, **{bilan: -2000}).at(40)
+    assert watch.fired == ["verif"]
+    assert watch.calls == ["switch.turn_on:switch.cumulus"]
+    # Cinq minutes plus tard le déclencheur « surplus » passe, mais le cumulus est déjà allumé.
+    watch.at(400)
+    assert "surplus" in watch.fired and len(watch.calls) == 1
+    # Nuage à 12:08 : trop tôt pour couper (avant 12:31).
+    watch.at(480, **{bilan: 1000}).at(900)
+    assert "nuage" in watch.fired and len(watch.calls) == 1
+    # Nouveau nuage après 12:31 : coupure.
+    watch.at(1800, **{bilan: 0}).at(1900, **{bilan: 1000}).at(2300)
+    assert watch.calls[-1] == "switch.turn_off:switch.cumulus"
+    assert watch.states[cumulus] == "off"
+    # Tempo rouge : pas de rallumage.
+    watch.at(3000, **{tempo: "Rouge", bilan: -2500}).at(3500)
+    assert watch.calls[-1] == "switch.turn_off:switch.cumulus" and len(watch.calls) == 2
+    # Fin de journée à 18:00 : rien à couper si éteint…
+    watch.at(6 * 3600 + 10)
+    assert watch.fired[-1] == "fin" and len(watch.calls) == 2
+    # … et coupure si le cumulus a été rallumé à la main entre-temps.
+    watch.at(7 * 3600, **{cumulus: "on"}).at(24 * 3600 + 6 * 3600 + 10)
+    assert watch.fired.count("fin") == 2
+    assert watch.calls[-1] == "switch.turn_off:switch.cumulus" and len(watch.calls) == 3
+
+
+def test_trigger_state_keeps_fast_changes_apart():
+    """Deux changements reçus ensemble (off puis on) : seul le dernier état est lisible, pas les deux."""
+    graph = automation(n("t", "when_state", entity_id="a.b", from_state="off", to_state="on"))
+    tracker = engine.TriggerTracker(graph)
+
+    def look(now, state, events=()):
+        ctx = engine.EvalContext(
+            now=now, local_now=START, get_state=lambda i: engine.StateInfo(state, {}, 0)
+        )
+        return tracker.update(ctx, {}, [(i, engine.StateInfo(s, {}, 0)) for i, s in events])
+
+    assert look(0, "on") == []
+    assert look(1, "on", [("a.b", "off"), ("a.b", "on")]) == ["t"]
+    # Sans les événements, on ne peut que constater l'état courant : rien n'a changé.
+    assert look(2, "on") == []
+    # Deux aller-retours complets dans le même instant : deux déclenchements.
+    events = [("a.b", "off"), ("a.b", "on"), ("a.b", "off"), ("a.b", "on")]
+    assert look(3, "on", events) == ["t", "t"]
+    # Un événement d'une autre entité n'y change rien.
+    assert look(4, "on", [("c.d", "off")]) == []
+
+
+def test_simulate_accepts_automation_graphs():
+    """L'historique rejoue les calculs d'une automatisation : on voit pourquoi une condition était vraie."""
+    graph = automation(
+        n("s", "entity", entity_id="sensor.p"),
+        n("c", "compare", operator="lt", b=-1600),
+        n("t", "when_true", duration=60),
+        n("a", "call_service", service="switch.turn_on", target=["switch.x"]),
+        edges=[e("s", "c", "a", "value"), e("c", "t", "condition"), e("t", "a", "exec", "exec")],
+    )
+    engine.validate(graph, "automation", strict=False)
+    t0 = START.timestamp()
+    history = {"sensor.p": [(t0, engine.StateInfo("0", {}, t0)), (t0 + 600, engine.StateInfo("-2000", {}, t0 + 600))]}
+
+    def make_context(now, get_state, state, current):
+        return engine.EvalContext(
+            now=now, local_now=datetime.fromtimestamp(now, timezone.utc), get_state=get_state, state=state
+        )
+
+    times = [t0, t0 + 300, t0 + 900]
+    frames = asyncio.run(engine.simulate(graph, history, t0, t0 + 900, times, make_context))
+    assert [f["outputs"]["c"]["result"] for f in frames] == [False, False, True]
+    assert [f["outputs"]["t"]["_active"] for f in frames] == [False, False, True]
+    assert all(f["result"] is None for f in frames)

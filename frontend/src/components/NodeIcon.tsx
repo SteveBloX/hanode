@@ -2,6 +2,10 @@
 import {
   Activity,
   AlarmClock,
+  AlarmClockCheck,
+  Bell,
+  BellRing,
+  Gauge,
   Ampersand,
   ArrowDownToLine,
   ArrowUpDown,
@@ -144,6 +148,10 @@ const ICONS: Record<string, LucideIcon> = {
   trigger_off: PowerOff,
   trigger_press: MousePointerClick,
   trigger_set: SlidersHorizontal,
+  when_state: Bell,
+  when_number: Gauge,
+  when_time: AlarmClockCheck,
+  when_true: BellRing,
 
   call_service: Zap,
   branch: GitBranch,

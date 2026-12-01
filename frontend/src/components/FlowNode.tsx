@@ -7,7 +7,7 @@ import {
   useStore,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import { AlertTriangle, Copy, Plus, X } from "lucide-react";
+import { AlertTriangle, Copy, Play, Plus, X } from "lucide-react";
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { CATEGORY_COLORS, cn, formatValue, isDuration, TYPE_COLORS, useHass, withUnit } from "../lib";
 import type { NodeDef, Param, Port, PortType, Preview, Shared } from "../types";
@@ -25,6 +25,8 @@ export const EditorContext = createContext<{
   unit?: string | null;
   shared: Shared;
   setShared: (group: string, key: string, value: any) => void;
+  /** Automatisations : lance les actions d'un déclencheur (seulement une fois enregistré). */
+  run?: { available: boolean; trigger: (nodeId: string) => void };
 }>({ defs: {}, preview: null, duplicate: () => {}, shared: {}, setShared: () => {} });
 
 export const defaultConfig = (def: NodeDef): Record<string, any> => ({
@@ -331,6 +333,8 @@ function ParamControl(props: ParamProps) {
       return <NumberInput className={compactInput} value={value} onChange={change} />;
     case "time":
       return <Input type="time" className={compactInput} value={value ?? ""} onChange={(event) => change(event.target.value)} />;
+    case "time_seconds":
+      return <Input type="time" step={1} className={compactInput} value={value ?? ""} onChange={(event) => change(event.target.value)} />;
     case "days":
       return <Days value={value ?? []} onChange={change} />;
     case "boolean":
@@ -362,7 +366,7 @@ function ParamControl(props: ParamProps) {
 const letter = (index: number) => (index < 26 ? String.fromCharCode(65 + index) : `${index + 1}`);
 
 function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
-  const { defs, preview, duplicate, unit, shared, setShared } = useContext(EditorContext);
+  const { defs, preview, duplicate, unit, shared, setShared, run } = useContext(EditorContext);
   const { updateNodeData, deleteElements } = useReactFlow();
   const updateInternals = useUpdateNodeInternals();
   const connectedKey = useStore((state) =>
@@ -422,6 +426,18 @@ function FlowNodeComponent({ id, data, selected }: NodeProps<HNode>) {
               <AlertTriangle className="size-4" />
             </span>
           </Tooltip>
+        )}
+        {run && def.type.startsWith("when_") && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="nodrag size-6"
+            disabled={!run.available}
+            title={run.available ? "Lancer les actions de ce déclencheur maintenant" : "Enregistrez d'abord l'automatisation"}
+            onClick={() => run.trigger(id)}
+          >
+            <Play />
+          </Button>
         )}
         <span className={cn("flex opacity-0 transition-opacity group-hover:opacity-100", selected && "opacity-100")}>
           {data.type !== "output" && (

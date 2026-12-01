@@ -22,6 +22,7 @@ import {
   Redo2,
   RotateCcw,
   Save,
+  ScrollText,
   Settings2,
   Trash2,
   Undo2,
@@ -31,9 +32,9 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { callWS, CATEGORY_COLORS, cn, downloadJson, errorText, PLATFORMS, shortState, TYPE_COLORS, uid, useHass } from "../lib";
+import { ago, callWS, CATEGORY_COLORS, cn, downloadJson, errorText, kindMeta, shortState, TYPE_COLORS, uid, useHass } from "../lib";
 import type { Flow, Graph, GraphNode, Info, NodeDef, PastState, PortType, Preview, Shared } from "../types";
-import { Badge, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Tooltip } from "../ui";
+import { Badge, Button, Dialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Switch, Tooltip } from "../ui";
 import { defaultConfig, EditorContext, FlowNode, type HNode } from "./FlowNode";
 import { formatTime, HistoryBar, useTimeline } from "./History";
 import { PastStates } from "./pickers";
@@ -41,6 +42,7 @@ import { NodeSearch, Palette } from "./Palette";
 import { RemovableEdge } from "./RemovableEdge";
 import { autoLayout } from "../layout";
 import { COMMENT_SIZE, CommentNode } from "./CommentNode";
+import { Journal } from "./Journal";
 import { Settings } from "./Settings";
 
 const nodeTypes = { hanode: FlowNode, comment: CommentNode };
@@ -79,8 +81,8 @@ const toGraph = (nodes: HNode[], edges: Edge[]): Graph => ({
   })),
 });
 
-export const snapshot = (flow: Pick<Flow, "name" | "options" | "graph">) =>
-  JSON.stringify([flow.name, flow.options, flow.graph]);
+export const snapshot = (flow: Pick<Flow, "name" | "options" | "graph" | "mode">) =>
+  JSON.stringify([flow.name, flow.options, flow.graph, flow.mode ?? null]);
 
 function commonUnit(states: Record<string, PastState> | undefined) {
   const units = new Set(Object.values(states ?? {}).map((s) => s.unit));
@@ -111,6 +113,9 @@ export interface EditorProps {
   onDuplicate: () => void;
   onImport: (data: unknown) => void;
   onReset: () => void;
+  /** Automatisations : activer ou désactiver tout de suite, et tester un déclencheur. */
+  onEnable: (enabled: boolean) => void;
+  onRun: (nodeId: string) => void;
   onToggleList: () => void;
   narrow: boolean;
   onMenu: () => void;
@@ -129,7 +134,9 @@ function EditorInner(props: EditorProps) {
   const { screenToFlowPosition, getInternalNode, fitView } = useReactFlow<HNode>();
   const wrapper = useRef<HTMLDivElement>(null);
   const [settings, setSettings] = useState(false);
+  const [journal, setJournal] = useState(false);
   const [palette, setPalette] = useState(false);
+  const automation = flow.platform === "automation";
   const [search, setSearch] = useState<null | { position?: { x: number; y: number }; from?: { node: string; handle: string; side: "source" | "target" } }>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -406,9 +413,18 @@ function EditorInner(props: EditorProps) {
   const duplicate = useCallback((id: string) => paste(copy([id])), [graphKey]);
   // Seuls les capteurs et les nombres portent une unité.
   const unit = flow.platform === "sensor" || flow.platform === "number" ? flow.options.unit_of_measurement : null;
+  const canRun = automation && !!flow.id && !dirty;
   const context = useMemo(
-    () => ({ defs, preview: shown, duplicate, unit, shared: props.shared, setShared: props.onShared }),
-    [defs, shown, duplicate, unit, props.shared],
+    () => ({
+      defs,
+      preview: shown,
+      duplicate,
+      unit,
+      shared: props.shared,
+      setShared: props.onShared,
+      run: automation ? { available: canRun, trigger: props.onRun } : undefined,
+    }),
+    [defs, shown, duplicate, unit, props.shared, automation, canRun],
   );
 
   const styledEdges = useMemo(
@@ -422,7 +438,7 @@ function EditorInner(props: EditorProps) {
 
   const dark = useHass((hass) => !!hass.themes?.darkMode);
   const state = useHass((hass) => (flow.entity_id ? hass.states[flow.entity_id] : undefined));
-  const PlatformIcon = PLATFORMS[flow.platform].icon;
+  const PlatformIcon = kindMeta(flow.platform).icon;
   const file = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState<null | "delete" | "reset">(null);
   const problem = previewError ?? preview?.action_error;
@@ -437,7 +453,7 @@ function EditorInner(props: EditorProps) {
               <Menu />
             </Button>
           )}
-          <Button variant="ghost" size="icon" onClick={props.onToggleList} title="Liste des entités">
+          <Button variant="ghost" size="icon" onClick={props.onToggleList} title={automation ? "Liste des automatisations" : "Liste des entités"}>
             <PanelLeft />
           </Button>
           <PlatformIcon className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
@@ -447,7 +463,15 @@ function EditorInner(props: EditorProps) {
             onChange={(event) => onChange({ ...flow, name: event.target.value })}
           />
           <div className="hidden min-w-0 items-center gap-2 lg:flex">
-            {flow.entity_id ? (
+            {automation ? (
+              flow.id ? (
+                <span className="truncate text-sm text-muted-foreground">
+                  {flow.enabled === false ? "Désactivée" : flow.last_triggered ? `Dernière exécution ${ago(flow.last_triggered)}` : "Aucune exécution"}
+                </span>
+              ) : (
+                <Badge>brouillon</Badge>
+              )
+            ) : flow.entity_id ? (
               <>
                 <Badge className="truncate font-mono">{flow.entity_id}</Badge>
                 <span className="truncate text-sm text-muted-foreground">
@@ -469,6 +493,19 @@ function EditorInner(props: EditorProps) {
                 <Redo2 />
               </Button>
             </Tooltip>
+            {automation && flow.id && (
+              <>
+                <Tooltip label={flow.enabled === false ? "Activer l'automatisation" : "Désactiver l'automatisation"}>
+                  <span className="mr-1 flex items-center">
+                    <Switch aria-label="Activée" checked={flow.enabled !== false} onCheckedChange={props.onEnable} />
+                  </span>
+                </Tooltip>
+                <Button variant="outline" size="sm" onClick={() => setJournal(true)}>
+                  <ScrollText />
+                  <span className="hidden md:inline">Journal</span>
+                </Button>
+              </>
+            )}
             <Button variant="outline" size="sm" onClick={() => setSettings(true)}>
               <Settings2 />
               <span className="hidden md:inline">Réglages</span>
@@ -481,17 +518,19 @@ function EditorInner(props: EditorProps) {
               </DropdownMenuTrigger>
               <DropdownMenuContent>
                 <DropdownMenuItem onSelect={props.onDuplicate}>
-                  <Copy /> Dupliquer l'entité
+                  <Copy /> {automation ? "Dupliquer l'automatisation" : "Dupliquer l'entité"}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => downloadJson(flow.name, { name: flow.name, platform: flow.platform, options: flow.options, graph })}>
+                <DropdownMenuItem onSelect={() => downloadJson(flow.name, { name: flow.name, platform: flow.platform, options: flow.options, mode: flow.mode, graph })}>
                   <Download /> Exporter en JSON
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => file.current?.click()}>
                   <Upload /> Importer un JSON
                 </DropdownMenuItem>
-                <DropdownMenuItem disabled={!flow.id} onSelect={() => setConfirm("reset")}>
-                  <RotateCcw /> Vider la mémoire
-                </DropdownMenuItem>
+                {!automation && (
+                  <DropdownMenuItem disabled={!flow.id} onSelect={() => setConfirm("reset")}>
+                    <RotateCcw /> Vider la mémoire
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem className="text-destructive" onSelect={() => setConfirm("delete")}>
                   <Trash2 /> Supprimer
                 </DropdownMenuItem>
@@ -592,6 +631,7 @@ function EditorInner(props: EditorProps) {
           setSearch(null);
         }}
       />
+      <Journal open={journal} onClose={() => setJournal(false)} automationId={flow.id} name={flow.name} />
       <Settings open={settings} onClose={() => setSettings(false)} flow={flow} info={info} onChange={(patch) => onChange({ ...flow, graph, ...patch })} />
       <Dialog
         open={confirm !== null}
@@ -599,7 +639,9 @@ function EditorInner(props: EditorProps) {
         title={confirm === "delete" ? `Supprimer « ${flow.name} » ?` : "Vider la mémoire ?"}
         description={
           confirm === "delete"
-            ? "L'entité et son graphe seront définitivement supprimés."
+            ? automation
+              ? "L'automatisation et son graphe seront définitivement supprimés."
+              : "L'entité et son graphe seront définitivement supprimés."
             : "Intégrales, compteurs et valeurs mémorisées repartiront de zéro."
         }
       >

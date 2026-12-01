@@ -1,6 +1,7 @@
 import { clsx, type ClassValue } from "clsx";
 import {
   Activity,
+  Bot,
   CircleDot,
   Hash,
   List,
@@ -11,7 +12,7 @@ import {
 } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import { twMerge } from "tailwind-merge";
-import type { Hass, Platform, PortType } from "./types";
+import type { FlowKind, Hass, Platform, PortType } from "./types";
 
 export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 
@@ -56,6 +57,15 @@ export const PLATFORMS: Record<Platform, { label: string; description: string; i
   select: { label: "Liste", description: "Un choix parmi des options.", icon: List },
   text: { label: "Texte", description: "Un champ texte modifiable.", icon: Type },
 };
+
+export const AUTOMATION_META = {
+  label: "Automatisation",
+  description: "Réagit à un changement, une heure ou une condition, puis agit.",
+  icon: Bot,
+};
+
+/** Libellé et icône d'une entité ou d'une automatisation. */
+export const kindMeta = (kind: FlowKind) => (kind === "automation" ? AUTOMATION_META : PLATFORMS[kind]);
 
 export const TYPE_COLORS: Record<PortType, string> = {
   number: "#3b82f6",
@@ -137,3 +147,15 @@ export function downloadJson(name: string, data: unknown) {
   link.click();
   URL.revokeObjectURL(url);
 }
+
+/** « à l'instant », « il y a 5 min », puis la date. */
+export function ago(seconds: number, now = Date.now() / 1000) {
+  const age = Math.max(0, now - seconds);
+  if (age < 60) return "à l'instant";
+  if (age < 3600) return `il y a ${Math.floor(age / 60)} min`;
+  if (age < 86400) return `il y a ${Math.floor(age / 3600)} h`;
+  return new Date(seconds * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export const clockTime = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });

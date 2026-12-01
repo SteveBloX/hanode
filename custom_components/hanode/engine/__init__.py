@@ -8,8 +8,18 @@ from . import (  # noqa: F401 - enregistrement
     nodes_note,
     nodes_schedule,
     nodes_time,
+    nodes_trigger,
 )
-from .base import CATEGORIES, COMMANDABLE, NODES, PLATFORMS, EvalContext, StateInfo
+from .automation import TriggerTracker, trigger_nodes, watched_entities
+from .base import (
+    AUTOMATION,
+    CATEGORIES,
+    COMMANDABLE,
+    NODES,
+    PLATFORMS,
+    EvalContext,
+    StateInfo,
+)
 from .graph import (
     GraphError,
     check_shared,
@@ -18,11 +28,13 @@ from .graph import (
     referenced_entities,
     result_of,
     run_event,
+    run_from,
     shared_from_flows,
     subgraph,
     unseeded,
     validate,
 )
+from .nodes_trigger import TRIGGER_TYPES
 from .simulate import simulate
 
 
@@ -34,6 +46,7 @@ def catalog() -> dict:
 
 
 __all__ = [
+    "AUTOMATION",
     "CATEGORIES",
     "COMMANDABLE",
     "NODES",
@@ -41,6 +54,8 @@ __all__ = [
     "EvalContext",
     "GraphError",
     "StateInfo",
+    "TRIGGER_TYPES",
+    "TriggerTracker",
     "catalog",
     "check_shared",
     "evaluate",
@@ -48,9 +63,12 @@ __all__ = [
     "referenced_entities",
     "result_of",
     "run_event",
+    "run_from",
     "shared_from_flows",
     "simulate",
     "subgraph",
+    "trigger_nodes",
     "unseeded",
     "validate",
+    "watched_entities",
 ]
