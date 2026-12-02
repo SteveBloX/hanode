@@ -54,7 +54,7 @@ def _sub_output(ctx, run):
     params=[
         param("name", "Nom", "text", "Sous-entité"),
         param("kind", "Type", "select", "sensor", options=[("sensor", "Capteur"), ("binary_sensor", "Capteur binaire (vrai/faux)")]),
-        param("unit", "Unité", "text", ""),
+        param("unit", "Unité", "unit", ""),
         param(
             "expose",
             "Visible dans Home Assistant",

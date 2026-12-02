@@ -417,6 +417,7 @@ def sub_entities(graph: dict) -> list[dict]:
             found.append(
                 {
                     "key": key,
+                    "node": node["id"],
                     "name": str(config["name"] or "").strip() or "Sous-entité",
                     "kind": config["kind"] if config["kind"] in ("sensor", "binary_sensor") else "sensor",
                     "unit": str(config["unit"] or "").strip() or None,

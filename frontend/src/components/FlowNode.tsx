@@ -11,6 +11,7 @@ import { AlertTriangle, ChevronDown, ChevronUp, Copy, Play, Plus, StickyNote, X 
 import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
 import { CATEGORY_COLORS, cn, formatValue, isDuration, TYPE_COLORS, useHass, withUnit } from "../lib";
 import { portsOf } from "../subflow";
+import { UnitSelect } from "./UnitSelect";
 import type { NodeDef, Param, Port, PortType, Preview, Shared } from "../types";
 import { BareTextarea, Button, Input, NumberInput, Select, Switch, Textarea, Tooltip } from "../ui";
 import { NodeIcon } from "./NodeIcon";
@@ -365,6 +366,8 @@ function ParamControl(props: ParamProps) {
       return <AttributePicker entityId={config.entity_id} value={value ?? ""} onChange={change} />;
     case "service":
       return <ServicePicker value={value ?? ""} onChange={change} />;
+    case "unit":
+      return <UnitSelect compact value={value} onChange={change} />;
     case "select":
       return <Select className="nodrag h-8 text-xs" value={value} onChange={change} options={param.options ?? []} />;
     case "number":

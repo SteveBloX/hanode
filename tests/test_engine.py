@@ -773,5 +773,5 @@ def test_sub_entity_identity_follows_the_node():
     loose = {"nodes": [n("a", "sub_entity", uid="u1"), n("b", "sub_entity", uid="u1")], "edges": []}
     assert [x["key"] for x in engine.sub_entities(loose)] == ["u1", "u1~b"]
     moved = {"nodes": [sub("s", "x", [n("a", "sub_entity", uid="u1")], [])], "edges": []}
-    assert [x["key"] for x in engine.sub_entities(moved)] == ["u1"]
+    assert [(x["key"], x["node"]) for x in engine.sub_entities(moved)] == [("u1", "s/a")]
     assert [x["key"] for x in engine.sub_entities({"nodes": [n("a", "sub_entity")], "edges": []})] == ["a"]

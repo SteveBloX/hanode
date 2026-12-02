@@ -161,8 +161,10 @@ class FlowRuntime:
             self.manager.add_children(kind, entities)
 
     def _publish_children(self, outputs: dict) -> None:
-        for key, child in self.children.items():
-            child.publish((outputs.get(key) or {}).get("value"), key in outputs)
+        for child in self.children.values():
+            # Les sorties du graphe sont rangées par identifiant de nœud, pas par identité.
+            node = child.spec["node"]
+            child.publish((outputs.get(node) or {}).get("value"), node in outputs)
 
     @callback
     def _seed(self, starts: dict) -> None:

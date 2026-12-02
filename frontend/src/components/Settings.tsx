@@ -1,4 +1,5 @@
 import { kindMeta } from "../lib";
+import { UnitSelect } from "./UnitSelect";
 import type { AutomationMode, Flow, FlowOptions, Info } from "../types";
 import { Button, Dialog, Field, Input, NumberInput, Select, Textarea } from "../ui";
 
@@ -8,7 +9,6 @@ const MODES: { value: AutomationMode; label: string; help: string }[] = [
   { value: "parallel", label: "En parallèle", help: "Les exécutions se chevauchent sans s'attendre." },
 ];
 
-const UNITS = ["W", "kW", "Wh", "kWh", "V", "A", "°C", "°F", "%", "lx", "ppm", "hPa", "m", "km", "km/h", "L", "m³", "€", "ms", "s", "min", "h", "d"];
 
 export function Settings({
   open,
@@ -59,13 +59,8 @@ export function Settings({
       )}
       {hasUnit && (
         <Field label="Unité">
-          <Input list="hanode-units" value={options.unit_of_measurement ?? ""} onChange={(e) => set({ unit_of_measurement: e.target.value })} />
-          <datalist id="hanode-units">
-            {UNITS.map((unit) => (
-              <option key={unit} value={unit} />
-            ))}
-          </datalist>
-        </Field>
+        <UnitSelect value={options.unit_of_measurement} onChange={(unit) => set({ unit_of_measurement: unit })} />
+      </Field>
       )}
       {platform === "sensor" && (
         <>
