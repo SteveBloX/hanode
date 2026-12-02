@@ -7,7 +7,7 @@ en ont (elles recopient leur valeur).
 
 from __future__ import annotations
 
-from .base import NODES, NodeDef, node, param, port
+from .base import NODES, PLATFORMS, NodeDef, node, param, port
 
 SUBFLOW = "subflow"
 
@@ -41,4 +41,29 @@ def _sub_input(ctx, run):
     params=[param("name", "Nom", "text", "Sortie")],
 )
 def _sub_output(ctx, run):
+    return {"value": run.inputs.get("value")}
+
+
+@node(
+    "sub_entity",
+    "sub",
+    "Sortie d'entité secondaire",
+    "Publie cette valeur comme une entité rattachée à l'entité parente, utilisable dans les autres graphes.",
+    inputs=[port("value", "Valeur")],
+    outputs=[port("value", "Valeur")],
+    params=[
+        param("name", "Nom", "text", "Sous-entité"),
+        param("kind", "Type", "select", "sensor", options=[("sensor", "Capteur"), ("binary_sensor", "Capteur binaire (vrai/faux)")]),
+        param("unit", "Unité", "text", ""),
+        param(
+            "expose",
+            "Visible dans Home Assistant",
+            "boolean",
+            False,
+            help="Sinon l'entité est masquée dans Home Assistant ; elle reste utilisable dans HANode.",
+        ),
+    ],
+    platforms=list(PLATFORMS),
+)
+def _sub_entity(ctx, run):
     return {"value": run.inputs.get("value")}

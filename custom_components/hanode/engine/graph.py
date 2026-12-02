@@ -401,6 +401,31 @@ def unseeded(graph: dict, state: dict, now) -> dict[str, Any]:
     return found
 
 
+def sub_entities(graph: dict) -> list[dict]:
+    """Sous-entités déclarées par les nœuds « Sortie d'entité secondaire » (sous-blocs compris)."""
+    found = []
+    seen: set[str] = set()
+    for node in flatten(graph).get("nodes") or []:
+        if node["type"] == "sub_entity":
+            config = _config(node)
+            # L'identité suit le nœud, pas son emplacement : le déplacer dans un
+            # sous-bloc ne doit pas casser les graphes qui utilisent l'entité.
+            key = str(config.get("uid") or "").strip() or node["id"]
+            if key in seen:
+                key = f"{key}~{node['id']}"
+            seen.add(key)
+            found.append(
+                {
+                    "key": key,
+                    "name": str(config["name"] or "").strip() or "Sous-entité",
+                    "kind": config["kind"] if config["kind"] in ("sensor", "binary_sensor") else "sensor",
+                    "unit": str(config["unit"] or "").strip() or None,
+                    "expose": bool(config["expose"]),
+                }
+            )
+    return found
+
+
 def result_of(graph: dict, outputs: dict[str, dict]) -> dict | None:
     """Valeur du nœud « Sortie », ou None si l'état n'est pas relié."""
     node = next((n for n in graph.get("nodes") or [] if n["type"] == "output"), None)
@@ -534,5 +559,6 @@ __all__ = [
     "result_of",
     "run_event",
     "run_from",
+    "sub_entities",
     "validate",
 ]

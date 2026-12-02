@@ -750,3 +750,28 @@ def test_subflow():
     ):
         with pytest.raises(engine.GraphError):
             engine.validate(bad, "sensor", strict=False)
+
+
+def test_sub_entities():
+    inner = [n("in", "sub_input", name="x"), n("se", "sub_entity", name="Batterie > 80 %", kind="binary_sensor", expose=True),
+             n("out", "sub_output", name="y")]
+    inner_edges = [e("in", "se", "value", "value"), e("se", "out", "value", "value")]
+    block = sub("s", "Bloc", inner, inner_edges)
+    graph = {"nodes": [n("c", "number_constant", value=5), block, n("t", "sub_entity", unit="W")],
+             "edges": [e("c", "s", "in", "value"), e("c", "t", "value", "value")]}
+    engine.validate(graph, "sensor", strict=False)
+    found = engine.sub_entities(graph)
+    assert [(x["key"], x["name"], x["kind"], x["unit"], x["expose"]) for x in found] == [
+        ("s/se", "Batterie > 80 %", "binary_sensor", None, True), ("t", "Sous-entité", "sensor", "W", False)]
+    outputs, errors, _ = run(graph)
+    assert not errors and outputs["s/se"]["value"] == 5 and outputs["s"]["out"] == 5
+    with pytest.raises(engine.GraphError):
+        engine.validate(graph, engine.AUTOMATION, strict=False)
+
+
+def test_sub_entity_identity_follows_the_node():
+    loose = {"nodes": [n("a", "sub_entity", uid="u1"), n("b", "sub_entity", uid="u1")], "edges": []}
+    assert [x["key"] for x in engine.sub_entities(loose)] == ["u1", "u1~b"]
+    moved = {"nodes": [sub("s", "x", [n("a", "sub_entity", uid="u1")], [])], "edges": []}
+    assert [x["key"] for x in engine.sub_entities(moved)] == ["u1"]
+    assert [x["key"] for x in engine.sub_entities({"nodes": [n("a", "sub_entity")], "edges": []})] == ["a"]

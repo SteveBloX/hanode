@@ -98,6 +98,15 @@ export interface FlowOptions {
   max_length?: number | null;
 }
 
+export interface SubEntity {
+  key: string;
+  name: string;
+  kind: "sensor" | "binary_sensor";
+  unit: string | null;
+  expose: boolean;
+  entity_id: string | null;
+}
+
 export interface Flow {
   id?: string;
   name: string;
@@ -105,6 +114,8 @@ export interface Flow {
   options: FlowOptions;
   graph: Graph;
   entity_id?: string | null;
+  /** Sous-entités publiées par les nœuds « Sortie d'entité secondaire ». */
+  sub_entities?: SubEntity[];
   state?: string | null;
   action_error?: string | null;
   /** Automatisations seulement. */

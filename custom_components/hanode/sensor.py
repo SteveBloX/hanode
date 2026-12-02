@@ -9,10 +9,11 @@ from homeassistant.util import dt as dt_util
 
 from .engine.values import tidy, to_number
 from .entity import HANodeEntity, setup_platform, short_text
+from .subentity import SubSensor
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    setup_platform(entry, "sensor", HANodeSensor, async_add_entities)
+    setup_platform(entry, "sensor", HANodeSensor, async_add_entities, SubSensor)
 
 
 class HANodeSensor(HANodeEntity, SensorEntity):

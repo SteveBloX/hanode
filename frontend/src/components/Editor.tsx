@@ -95,6 +95,15 @@ function commonUnit(states: Record<string, PastState> | undefined) {
   return units.size === 1 ? ([...units][0] ?? undefined) : undefined;
 }
 
+/** Une copie de nœud ne doit pas partager l'identité d'une sous-entité avec l'original. */
+function freshUids(node: GraphNode): GraphNode {
+  if (node.type === "sub_entity") return { ...node, config: { ...node.config, uid: uid() } };
+  if (node.type === "subflow" && node.config.graph) {
+    return { ...node, config: { ...node.config, graph: { ...node.config.graph, nodes: node.config.graph.nodes.map(freshUids) } } };
+  }
+  return node;
+}
+
 /** Valeurs des nœuds d'un sous-bloc ouvert : leurs identifiants sont préfixés par le chemin. */
 function scopePreview(preview: Preview | null, prefix: string): Preview | null {
   if (!preview || !prefix) return preview;
@@ -292,6 +301,8 @@ function EditorInner(props: EditorProps) {
   ) => {
     const def = defs[type];
     if (type === "output" && nodes.some((n) => n.data.type === "output")) return;
+    // Identité stable d'une sous-entité, quel que soit l'endroit où l'on range le nœud.
+    if (type === "sub_entity") config = { ...config, uid: uid() };
     if (type === "subflow" && !config?.graph) {
       config = {
         ...config,
@@ -396,7 +407,7 @@ function EditorInner(props: EditorProps) {
     const allowed = source.nodes.filter((n) => available.some((d) => d.type === n.type));
     const ids = new Map<string, string>(allowed.map((n) => [n.id, uid()]));
     const added: GraphNode[] = allowed.map((n) => ({
-      ...structuredClone(n),
+      ...freshUids(structuredClone(n)),
       id: ids.get(n.id)!,
       position: { x: n.position.x + 32, y: n.position.y + 32 },
     }));

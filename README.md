@@ -93,6 +93,12 @@ Le bouton en forme de flèche dans l'en-tête d'un nœud **replie ses réglages*
 
 Un sous-bloc porte n'importe quel type de valeur. Il se renomme, peut en contenir d'autres, et se copie d'une entité à l'autre avec `Ctrl+C` / `Ctrl+V`. Il ne contient que des valeurs : pas de déclencheurs ni d'actions.
 
+### Sous-entités
+
+Le nœud **Sortie d'entité secondaire** (catégorie « Sous-blocs », utilisable dans un sous-bloc ou à la racine) publie sa valeur comme une entité rattachée à l'entité parente : capteur ou capteur binaire, avec une unité. Elle apparaît dans la liste sous son entité, avec sa valeur, et se glisse dans un autre graphe comme n'importe quelle entité.
+
+Case **Visible dans Home Assistant** : décochée, l'entité est *masquée* dans Home Assistant (tableaux de bord, sélecteurs) mais existe toujours : elle garde son historique et reste utilisable dans HANode. Cochée, elle est visible. Une sous-entité disparaît avec son nœud ou son entité parente.
+
 ### Intégrale et historique
 
 À la création d'une intégrale, le cumul est reconstitué depuis le début de la période en cours (la journée si la remise à zéro est « Jamais ») à partir de l'historique de Home Assistant. L'option « Reprendre l'historique à la création » permet de partir de zéro.

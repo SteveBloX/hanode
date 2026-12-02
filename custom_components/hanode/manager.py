@@ -30,7 +30,7 @@ from .const import (
     STATE_KEY,
     STORAGE_VERSION,
 )
-from .runtime import FlowRuntime
+from .runtime import FlowRuntime, child_unique_id
 
 NODE_SCHEMA = vol.Schema(
     {
@@ -125,6 +125,7 @@ class FlowManager:
         self._started = False
         self._adders: dict[str, Callable] = {}
         self._factories: dict[str, Callable] = {}
+        self._child_classes: dict[str, Callable] = {}
         self._unsubs: list[Callable] = []
 
     async def async_load(self) -> None:
@@ -135,7 +136,7 @@ class FlowManager:
             shared = engine.shared_from_flows(flows)
         self.hass.data[SHARED_DATA] = shared
         for flow in flows:
-            self.runtimes[flow["id"]] = FlowRuntime(self.hass, flow, memory.get(flow["id"]))
+            self.runtimes[flow["id"]] = self._runtime(flow, memory.get(flow["id"]))
         automations = (await self._automation_store.async_load() or {}).get("automations", [])
         for automation in automations:
             self.automations[automation["id"]] = AutomationRuntime(
@@ -191,12 +192,38 @@ class FlowManager:
         await self._flow_store.async_save({"flows": [r.flow for r in self.runtimes.values()]})
 
     @callback
-    def register_platform(self, platform: str, factory: Callable, async_add_entities: Callable) -> None:
+    def register_platform(
+        self, platform: str, factory: Callable, async_add_entities: Callable, child_class: Callable | None = None
+    ) -> None:
         self._factories[platform] = factory
         self._adders[platform] = async_add_entities
+        if child_class is not None:
+            self._child_classes[platform] = child_class
         async_add_entities(
             [factory(r) for r in self.runtimes.values() if r.flow["platform"] == platform]
         )
+        # Les sous-entités de cette plateforme peuvent maintenant être créées.
+        for runtime in self.runtimes.values():
+            runtime.sync_children()
+
+    def make_child(self, runtime: FlowRuntime, spec: dict) -> Any:
+        cls = self._child_classes.get(spec["kind"])
+        return cls(runtime, spec) if cls and spec["kind"] in self._adders else None
+
+    def add_children(self, kind: str, entities: list) -> None:
+        self._adders[kind](entities)
+
+    async def async_remove_child(self, child: Any) -> None:
+        registry = er.async_get(self.hass)
+        if child.entity_id and registry.async_get(child.entity_id):
+            registry.async_remove(child.entity_id)
+        elif child.hass is not None:
+            await child.async_remove(force_remove=True)
+
+    def _runtime(self, flow: dict, memory: dict | None) -> FlowRuntime:
+        runtime = FlowRuntime(self.hass, flow, memory)
+        runtime.manager = self
+        return runtime
 
     def entity_id(self, flow: dict) -> str | None:
         return er.async_get(self.hass).async_get_entity_id(
@@ -207,8 +234,16 @@ class FlowManager:
         runtime = self.runtimes[flow_id]
         entity_id = self.entity_id(runtime.flow)
         state = self.hass.states.get(entity_id) if entity_id else None
+        registry = er.async_get(self.hass)
         return {
             **runtime.flow,
+            "sub_entities": [
+                {
+                    **spec,
+                    "entity_id": registry.async_get_entity_id(spec["kind"], DOMAIN, child_unique_id(flow_id, spec)),
+                }
+                for spec in runtime.specs
+            ],
             "entity_id": entity_id,
             "state": state.state if state else None,
             "action_error": runtime.action_error,
@@ -223,7 +258,7 @@ class FlowManager:
         runtime = self.runtimes.get(flow_id) if flow_id else None
         if runtime is None:
             flow["id"] = uuid.uuid4().hex
-            runtime = FlowRuntime(self.hass, flow, None)
+            runtime = self._runtime(flow, None)
             self.runtimes[flow["id"]] = runtime
             await self._async_save_flows()
             self._adders[flow["platform"]]([self._factories[flow["platform"]](runtime)])
@@ -239,6 +274,11 @@ class FlowManager:
             await self._async_save_flows()
             if entity_id := self.entity_id(flow):
                 er.async_get(self.hass).async_update_entity(entity_id, original_name=flow["name"])
+        # Les sous-entités nouvelles s'enregistrent un peu après : on les attend pour répondre.
+        for _ in range(30):
+            if all(item["entity_id"] for item in self.describe(flow["id"])["sub_entities"]):
+                break
+            await asyncio.sleep(0.1)
         return self.describe(flow["id"])
 
     async def async_save_shared(self, group: str, values: dict) -> dict:
@@ -255,6 +295,9 @@ class FlowManager:
         runtime = self.runtimes.get(flow_id)
         if runtime is None:
             return
+        for child in list(runtime.children.values()):
+            await self.async_remove_child(child)
+        runtime.children.clear()
         entity_id = self.entity_id(runtime.flow)
         entity = runtime.entity
         runtime.stop()

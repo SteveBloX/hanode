@@ -35,6 +35,10 @@ def get_state(hass: HomeAssistant, entity_id: str) -> engine.StateInfo | None:
     return engine.StateInfo(state.state, dict(state.attributes), state.last_changed.timestamp())
 
 
+def child_unique_id(flow_id: str, spec: dict) -> str:
+    return f"hanode_{flow_id}_{spec['key'].replace('/', '_')}_{spec['kind']}"
+
+
 def build_context(
     hass: HomeAssistant,
     flow: dict,
@@ -62,6 +66,13 @@ def build_context(
     )
 
 
+def _specs(flow: dict) -> list[dict]:
+    try:
+        return engine.sub_entities(flow["graph"])
+    except Exception:  # noqa: BLE001 - un graphe invalide n'a pas de sous-entités
+        return []
+
+
 class FlowRuntime:
     """État vivant d'un flux, indépendant de l'objet entité."""
 
@@ -74,6 +85,10 @@ class FlowRuntime:
         self.errors: dict[str, str] = {}
         self.action_error: str | None = None
         self.entity: HANodeEntity | None = None
+        # Renseigné par le gestionnaire ; sert à créer les sous-entités.
+        self.manager: Any = None
+        self.children: dict[str, Any] = {}
+        self.specs: list[dict] = _specs(flow)
         self.started = asyncio.Event()
         self.dirty = False
         self._template_entities: set[str] = set()
@@ -94,6 +109,7 @@ class FlowRuntime:
         self._template_entities = set()
         self._subscribe(force=True)
         starts = engine.unseeded(self.flow["graph"], self.node_state, dt_util.now())
+        self.sync_children()
         self.refresh()
         self._seed(starts)
 
@@ -110,6 +126,7 @@ class FlowRuntime:
     @callback
     def update(self, flow: dict) -> None:
         self.flow = flow
+        self.specs = _specs(flow)
         self.errors = {}
         self.action_error = None
         self._template_entities = set()
@@ -118,8 +135,34 @@ class FlowRuntime:
             self.entity.apply(flow)
             self._subscribe(force=True)
             starts = engine.unseeded(flow["graph"], self.node_state, dt_util.now())
+            self.sync_children()
             self.refresh()
             self._seed(starts)
+
+    @callback
+    def sync_children(self) -> None:
+        """Crée, met à jour ou retire les sous-entités selon le graphe."""
+        if self.manager is None:
+            return
+        wanted = {spec["key"]: spec for spec in self.specs}
+        for key, child in list(self.children.items()):
+            spec = wanted.get(key)
+            if spec is None or spec["kind"] != child.spec["kind"]:
+                del self.children[key]
+                self.hass.async_create_task(self.manager.async_remove_child(child))
+            else:
+                child.apply_spec(spec)
+        created: dict[str, list] = {}
+        for key, spec in wanted.items():
+            if key not in self.children and (child := self.manager.make_child(self, spec)):
+                self.children[key] = child
+                created.setdefault(spec["kind"], []).append(child)
+        for kind, entities in created.items():
+            self.manager.add_children(kind, entities)
+
+    def _publish_children(self, outputs: dict) -> None:
+        for key, child in self.children.items():
+            child.publish((outputs.get(key) or {}).get("value"), key in outputs)
 
     @callback
     def _seed(self, starts: dict) -> None:
@@ -207,6 +250,7 @@ class FlowRuntime:
         outputs, self.errors = engine.evaluate(graph, ctx)
         result = engine.result_of(graph, outputs)
         self.dirty = True
+        self._publish_children(outputs)
 
         if result and result["has_value"]:
             value, available = result.get("value"), result.get("available", True)

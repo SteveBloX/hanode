@@ -60,6 +60,7 @@ import {
   SquareFunction,
   StickyNote,
   Blocks,
+  Share2,
   LogIn,
   ArrowRightFromLine,
   Superscript,
@@ -165,6 +166,7 @@ const ICONS: Record<string, LucideIcon> = {
   subflow: Blocks,
   sub_input: LogIn,
   sub_output: ArrowRightFromLine,
+  sub_entity: Share2,
 };
 
 /** Repli pour un nœud ajouté côté Python sans icône dédiée. */

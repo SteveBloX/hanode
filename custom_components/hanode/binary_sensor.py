@@ -8,10 +8,11 @@ from homeassistant.components.binary_sensor import BinarySensorDeviceClass, Bina
 
 from .engine.values import to_bool
 from .entity import HANodeEntity, setup_platform
+from .subentity import SubBinarySensor
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
-    setup_platform(entry, "binary_sensor", HANodeBinarySensor, async_add_entities)
+    setup_platform(entry, "binary_sensor", HANodeBinarySensor, async_add_entities, SubBinarySensor)
 
 
 class HANodeBinarySensor(HANodeEntity, BinarySensorEntity):

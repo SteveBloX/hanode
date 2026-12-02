@@ -13,8 +13,8 @@ from .engine.values import to_text
 from .runtime import FlowRuntime
 
 
-def setup_platform(entry: ConfigEntry, platform: str, cls: type, async_add_entities) -> None:
-    entry.runtime_data.register_platform(platform, cls, async_add_entities)
+def setup_platform(entry: ConfigEntry, platform: str, cls: type, async_add_entities, child_cls: type | None = None) -> None:
+    entry.runtime_data.register_platform(platform, cls, async_add_entities, child_cls)
 
 
 def json_safe(value: Any) -> Any:

@@ -1,4 +1,4 @@
-import { Bot, Box, Menu, Plus, Search, Workflow } from "lucide-react";
+import { Bot, Box, CornerDownRight, EyeOff, Menu, Plus, Search, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Editor, snapshot } from "./components/Editor";
 import { useEntityDrag } from "./entityDrag";
@@ -280,14 +280,41 @@ function FlowList({
                 <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
                 {items.map((draft) => {
                   const state = draft.flow.entity_id ? states[draft.flow.entity_id] : undefined;
-                  return row(
-                    draft,
-                    icon,
-                    platform !== "button" && (
-                      <span className="max-w-28 truncate text-xs text-muted-foreground">
-                        {state ? shortState(state.state, state.attributes.unit_of_measurement) : ""}
-                      </span>
-                    ),
+                  return (
+                    <div key={draft.key}>
+                      {row(
+                        draft,
+                        icon,
+                        platform !== "button" && (
+                          <span className="max-w-28 truncate text-xs text-muted-foreground">
+                            {state ? shortState(state.state, state.attributes.unit_of_measurement) : ""}
+                          </span>
+                        ),
+                      )}
+                      {/* Sous-entités : listées sous leur entité, glissables comme elle. */}
+                      {(draft.flow.sub_entities ?? [])
+                        .filter((sub) => sub.entity_id)
+                        .map((sub) => {
+                          const substate = states[sub.entity_id!];
+                          return (
+                            <button
+                              key={sub.key}
+                              type="button"
+                              title={sub.entity_id!}
+                              onPointerDown={(event) => drag.start(sub.entity_id!, `${draft.flow.name} › ${sub.name}`, event)}
+                              onClick={() => !drag.wasDragged() && onSelect(draft.key)}
+                              className="ml-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-md border-l py-1 pl-3 pr-2 text-left text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                            >
+                              <CornerDownRight className="size-3.5 shrink-0" />
+                              <span className="min-w-0 flex-1 truncate">{sub.name}</span>
+                              {!sub.expose && <EyeOff className="size-3 shrink-0" aria-label="Masquée dans Home Assistant" />}
+                              <span className="max-w-20 truncate text-xs">
+                                {substate ? shortState(substate.state, substate.attributes.unit_of_measurement) : ""}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
                   );
                 })}
               </div>
@@ -422,7 +449,7 @@ export function App({ narrow, onMenu }: { narrow: boolean; onMenu: () => void })
       setDrafts((all) =>
         all.map((d) => {
           if (d.key !== draft.key) return d;
-          const flow = { ...d.flow, id: saved.id, entity_id: saved.entity_id, enabled: saved.enabled, name: d.flow.name.trim() };
+          const flow = { ...d.flow, id: saved.id, entity_id: saved.entity_id, sub_entities: saved.sub_entities, enabled: saved.enabled, name: d.flow.name.trim() };
           return { key: d.key, flow, saved: snapshot({ ...draft.flow, name: draft.flow.name.trim() }) };
         }),
       );
