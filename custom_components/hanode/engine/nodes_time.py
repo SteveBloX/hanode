@@ -216,6 +216,31 @@ def _delta(ctx, run):
     return {"delta": tidy(current - previous), "previous": tidy(previous)}
 
 
+@node("running_total", "time", "Cumul des hausses",
+      "Additionne les hausses d'une valeur qui repart de zéro (ex. économie du jour → économie totale).",
+      inputs=[port("x", "Valeur", NUM), RESET_INPUT],
+      outputs=[port("total", "Cumul", NUM)])
+def _running_total(ctx, run):
+    state = run.state
+    x = to_number(run.inputs.get("x"))
+    total = state.get("total", 0.0)
+    previous = state.get("value")
+    # Une valeur indisponible est ignorée : on ne perd ni le cumul ni le point de repère.
+    if x is not None:
+        if previous is not None:
+            # Une baisse signale un retour à zéro : tout ce que vaut x s'est ajouté depuis.
+            total += x - previous if x >= previous else x
+        state["value"] = x
+    if run.inputs.get("reset") is not None and to_bool(run.inputs.get("reset")) is True:
+        if state.get("_reset") is not True:
+            total = 0.0
+        state["_reset"] = True
+    else:
+        state["_reset"] = False
+    state["total"] = total
+    return {"total": tidy(round(total, 6))}
+
+
 @node("counter", "time", "Compteur", "Compte les passages de faux à vrai.",
       inputs=[port("signal", "Signal", BOOL), RESET_INPUT],
       outputs=[port("count", "Compte", NUM)],
