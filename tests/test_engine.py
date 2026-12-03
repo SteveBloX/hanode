@@ -160,6 +160,27 @@ def test_counter_and_hysteresis():
     assert seen == [True, True, False, False]
 
 
+def test_running_total_sums_daily_resets():
+    graph = {
+        "nodes": [n("s", "entity", entity_id="a.a"), n("t", "running_total")],
+        "edges": [e("s", "t", "x", "value")],
+    }
+    state = {}
+
+    def total(value, seconds):
+        states = {} if value is None else {"a.a": value}
+        return run(graph, states, state, seconds)[0]["t"]["total"]
+
+    # Jour 1 : 0 → 3, indisponible ignoré, 3 → 5.
+    assert [total(v, i) for i, v in enumerate((0, 3, None, 5))] == [0, 3, 3, 5]
+    # Minuit : la valeur repart de zéro, puis monte à 2 : le cumul continue.
+    assert total(0, 10) == 5
+    assert total(2, 11) == 7
+    # Redémarrage : les clés volatiles sont perdues, le cumul et le repère restent.
+    state = engine.persistent_state({"t": state})["t"]
+    assert total(2.5, 20) == 7.5
+
+
 def test_logic_and_text():
     graph = {
         "nodes": [

@@ -24,7 +24,7 @@ Créez des entités et des automatisations Home Assistant avec un **éditeur vis
 | Entrées | Entité, plusieurs entités, infos d'entité, constantes, date et heure, valeur actuelle |
 | Maths | Addition, soustraction, multiplication, division, modulo, puissance, pourcentage, fonctions (abs, racine, log, trigonométrie…), arrondi, bornes, changement d'échelle |
 | Agrégation | Somme, moyenne, médiane, minimum, maximum, étendue, écart type, comptages |
-| Temps et signal | **Intégrale**, **dérivée**, fenêtre glissante, lissage, dernière variation, compteur, durée d'activité, retards, hystérésis, mémoire, échantillonnage |
+| Temps et signal | **Intégrale**, **dérivée**, fenêtre glissante, lissage, dernière variation, **cumul des hausses**, compteur, durée d'activité, retards, hystérésis, mémoire, échantillonnage |
 | Horaires et tarifs | Plage horaire (jours de la semaine, passage de minuit), **Tempo EDF** (couleur, heures creuses, prix en cours, prix HC et HP du jour) |
 | Notes | Commentaire libre, redimensionnable, sans effet sur le calcul |
 | Logique | Comparaisons, entre deux bornes, ET, OU, OU exclusif, NON, si/alors/sinon, correspondance, valeur de secours |
@@ -84,6 +84,10 @@ Plusieurs déclencheurs peuvent mener à la même suite d'actions, et chaque dé
 - Deux changements d'état très rapprochés restent distincts pour « Changement d'état » (off puis on dans le même instant). Les autres déclencheurs lisent l'état courant.
 - Les automatisations sont stockées dans `.storage/hanode.automations`. Le journal n'est pas conservé au redémarrage.
 - « Historique » fonctionne aussi : il rejoue les calculs (conditions, signaux) sur le passé, pour comprendre pourquoi un déclencheur est parti ou non. Aucune action n'est exécutée.
+
+### Total qui survit aux remises à zéro
+
+Un capteur « économisé aujourd'hui » repart de zéro chaque nuit. L'Intégrale ne convient pas (elle multiplie par le temps). Branchez-le à **Cumul des hausses** : le nœud additionne chaque hausse, et quand la valeur retombe, il compte ce qu'elle vaut depuis le retour à zéro. Le total continue donc de grimper d'un jour à l'autre. Une baisse isolée du capteur (valeur à 0 puis retour) serait comptée deux fois, comme pour un compteur `total_increasing` de Home Assistant.
 
 ### Intégrale et historique
 
