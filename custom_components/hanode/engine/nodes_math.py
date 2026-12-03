@@ -130,6 +130,22 @@ def _clamp(ctx, run):
     return _result(min(max(x, low), high))
 
 
+@node("noise_gate", "math", "Seuil de bruit", "Remplace les petites valeurs par une valeur fixe (ex. 0,3 W → 0).",
+      inputs=[port("x", "X", NUM, default=0), port("threshold", "Seuil", NUM, default=5)],
+      outputs=[port("result", "Résultat", NUM)],
+      params=[
+          param("below", "Valeur en dessous du seuil", "number", 0),
+          param("absolute", "Comparer la valeur absolue", "boolean", True,
+                help="Coché : −3 et 3 sont traités pareil. Décoché : seules les petites valeurs positives sont écartées"),
+      ])
+def _noise_gate(ctx, run):
+    x, threshold = (to_number(run.inputs.get(k)) for k in ("x", "threshold"))
+    if x is None or threshold is None:
+        return _result(None)
+    kept = (abs(x) if run.config["absolute"] else x) > threshold
+    return _result(x if kept else to_number(run.config["below"]) or 0)
+
+
 @node("map_range", "math", "Changer d'échelle", "Convertit un intervalle vers un autre (règle de trois).",
       inputs=[port("x", "X", NUM, default=0),
               port("in_min", "Entrée min", NUM, default=0), port("in_max", "Entrée max", NUM, default=100),

@@ -99,6 +99,10 @@ Le nœud **Sortie d'entité secondaire** (catégorie « Sous-blocs », utilisabl
 
 Case **Visible dans Home Assistant** : décochée, l'entité est *masquée* dans Home Assistant (tableaux de bord, sélecteurs) mais existe toujours : elle garde son historique et reste utilisable dans HANode. Cochée, elle est visible. Une sous-entité disparaît avec son nœud ou son entité parente.
 
+### Ignorer les petites valeurs
+
+**Seuil de bruit** garde la valeur telle quelle quand elle dépasse le seuil, sinon la remplace par une valeur fixe (0 par défaut). Une puissance à 100 W qui tombe parfois à 0,1 ou 0,7 reste à 0 avec un seuil de 5. Ce n'est pas un filtre au sens du signal : pour lisser un bruit continu, utilisez « Lissage ».
+
 ### Total qui survit aux remises à zéro
 
 Un capteur « économisé aujourd'hui » repart de zéro chaque nuit. L'Intégrale ne convient pas (elle multiplie par le temps). Branchez-le à **Cumul des hausses** : le nœud additionne chaque hausse, et quand la valeur retombe, il compte ce qu'elle vaut depuis le retour à zéro. Le total continue donc de grimper d'un jour à l'autre. À la création du nœud, il rejoue l'historique enregistré du capteur (31 jours au maximum, et pas plus que ce que conserve Home Assistant : 10 jours par défaut) pour ne pas repartir de zéro. Décochez « Reprendre l'historique » pour commencer à 0. Une baisse isolée du capteur (valeur à 0 puis retour) serait comptée deux fois, comme pour un compteur `total_increasing` de Home Assistant.
