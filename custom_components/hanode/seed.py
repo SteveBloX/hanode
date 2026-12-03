@@ -1,4 +1,4 @@
-"""Reprend l'historique pour les intégrales nouvellement créées."""
+"""Reprend l'historique pour les nœuds à cumul (intégrale, cumul des hausses) nouvellement créés."""
 
 from __future__ import annotations
 
