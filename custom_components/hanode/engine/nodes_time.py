@@ -27,6 +27,8 @@ RESETS = [
 ]
 
 MAX_SAMPLES = 5000
+# Profondeur maximale de l'historique rejoué (alignée sur MAX_HISTORY_SPAN).
+HISTORY_DAYS = 31
 
 
 def _period_key(reset: str, now) -> str:
@@ -219,7 +221,12 @@ def _delta(ctx, run):
 @node("running_total", "time", "Cumul des hausses",
       "Additionne les hausses d'une valeur qui repart de zéro (ex. économie du jour → économie totale).",
       inputs=[port("x", "Valeur", NUM), RESET_INPUT],
-      outputs=[port("total", "Cumul", NUM)])
+      outputs=[port("total", "Cumul", NUM)],
+      params=[
+          param("history", "Reprendre l'historique à la création", "boolean", True,
+                help=f"Rejoue les valeurs déjà enregistrées (jusqu'à {HISTORY_DAYS} jours, "
+                     "selon la durée de conservation de Home Assistant)"),
+      ])
 def _running_total(ctx, run):
     state = run.state
     x = to_number(run.inputs.get("x"))

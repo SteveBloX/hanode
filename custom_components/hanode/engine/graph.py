@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import copy
+from datetime import timedelta
 import re
 from typing import Any, Awaitable, Callable
 
 from .base import AUTOMATION, COMMANDABLE, NODES, PLATFORMS, EvalContext, NodeError, NodeRun
-from .nodes_time import period_start
+from .nodes_time import HISTORY_DAYS, period_start
 from .values import parse_literal
 
 MAX_NODES = 300
@@ -391,13 +392,18 @@ def subgraph(graph: dict, wanted: set[str]) -> dict:
     }
 
 def unseeded(graph: dict, state: dict, now) -> dict[str, Any]:
-    """Intégrales encore sans mémoire à reprendre de l'historique : {nœud: début}."""
+    """Nœuds à cumul encore sans mémoire à reprendre de l'historique : {nœud: début}."""
     found = {}
     for node in flatten(graph).get("nodes") or []:
-        if node["type"] == "integral" and node["id"] not in state:
-            config = _config(node)
-            if config["history"]:
-                found[node["id"]] = period_start(config["reset"], now)
+        if node["type"] not in ("integral", "running_total") or node["id"] in state:
+            continue
+        config = _config(node)
+        if not config["history"]:
+            continue
+        if node["type"] == "integral":
+            found[node["id"]] = period_start(config["reset"], now)
+        else:
+            found[node["id"]] = now - timedelta(days=HISTORY_DAYS)
     return found
 
 
