@@ -209,6 +209,17 @@ def test_running_total_replays_history():
     assert memory["t"]["total"] == 12
 
 
+def test_noise_gate():
+    def gate(x, **config):
+        return single("noise_gate", {"x": x, "threshold": 5}, config)[0]["result"]
+
+    assert gate(100) == 100
+    assert gate(0.7) == 0 and gate(5) == 0 and gate(5.1) == 5.1
+    assert gate(-3) == 0 and gate(-80) == -80
+    assert gate(-80, absolute=False) == 0
+    assert gate(0.1, below=1) == 1
+
+
 def test_logic_and_text():
     graph = {
         "nodes": [

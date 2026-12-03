@@ -5,6 +5,7 @@ import {
   AlarmClockCheck,
   Bell,
   BellRing,
+  Filter,
   Gauge,
   PiggyBank,
   Ampersand,
@@ -98,6 +99,7 @@ const ICONS: Record<string, LucideIcon> = {
   percentage: Percent,
   function: SquareFunction,
   round: Target,
+  noise_gate: Filter,
   clamp: FoldVertical,
   map_range: Scaling,
 
