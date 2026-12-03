@@ -27,6 +27,8 @@ RESETS = [
 ]
 
 MAX_SAMPLES = 5000
+# Profondeur maximale de l'historique rejoué (alignée sur MAX_HISTORY_SPAN).
+HISTORY_DAYS = 31
 
 
 def _period_key(reset: str, now) -> str:
@@ -214,6 +216,36 @@ def _delta(ctx, run):
     if previous is None or x is None:
         return {"delta": None, "previous": tidy(previous)}
     return {"delta": tidy(current - previous), "previous": tidy(previous)}
+
+
+@node("running_total", "time", "Cumul des hausses",
+      "Additionne les hausses d'une valeur qui repart de zéro (ex. économie du jour → économie totale).",
+      inputs=[port("x", "Valeur", NUM), RESET_INPUT],
+      outputs=[port("total", "Cumul", NUM)],
+      params=[
+          param("history", "Reprendre l'historique à la création", "boolean", True,
+                help=f"Rejoue les valeurs déjà enregistrées (jusqu'à {HISTORY_DAYS} jours, "
+                     "selon la durée de conservation de Home Assistant)"),
+      ])
+def _running_total(ctx, run):
+    state = run.state
+    x = to_number(run.inputs.get("x"))
+    total = state.get("total", 0.0)
+    previous = state.get("value")
+    # Une valeur indisponible est ignorée : on ne perd ni le cumul ni le point de repère.
+    if x is not None:
+        if previous is not None:
+            # Une baisse signale un retour à zéro : tout ce que vaut x s'est ajouté depuis.
+            total += x - previous if x >= previous else x
+        state["value"] = x
+    if run.inputs.get("reset") is not None and to_bool(run.inputs.get("reset")) is True:
+        if state.get("_reset") is not True:
+            total = 0.0
+        state["_reset"] = True
+    else:
+        state["_reset"] = False
+    state["total"] = total
+    return {"total": tidy(round(total, 6))}
 
 
 @node("counter", "time", "Compteur", "Compte les passages de faux à vrai.",

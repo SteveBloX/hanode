@@ -160,6 +160,66 @@ def test_counter_and_hysteresis():
     assert seen == [True, True, False, False]
 
 
+def test_running_total_sums_daily_resets():
+    graph = {
+        "nodes": [n("s", "entity", entity_id="a.a"), n("t", "running_total")],
+        "edges": [e("s", "t", "x", "value")],
+    }
+    state = {}
+
+    def total(value, seconds):
+        states = {} if value is None else {"a.a": value}
+        return run(graph, states, state, seconds)[0]["t"]["total"]
+
+    # Jour 1 : 0 → 3, indisponible ignoré, 3 → 5.
+    assert [total(v, i) for i, v in enumerate((0, 3, None, 5))] == [0, 3, 3, 5]
+    # Minuit : la valeur repart de zéro, puis monte à 2 : le cumul continue.
+    assert total(0, 10) == 5
+    assert total(2, 11) == 7
+    # Redémarrage : les clés volatiles sont perdues, le cumul et le repère restent.
+    state = engine.persistent_state({"t": state})["t"]
+    assert total(2.5, 20) == 7.5
+
+
+def test_running_total_replays_history():
+    graph = {
+        "nodes": [n("s", "entity", entity_id="a.a"), n("t", "running_total")],
+        "edges": [e("s", "t", "x", "value")],
+    }
+    now = START
+    found = engine.unseeded(graph, {}, now)
+    assert found == {"t": now - timedelta(days=31)}
+    assert engine.unseeded(graph, {"t": {"total": 1}}, now) == {}
+    off = {"nodes": [n("t", "running_total", history=False)], "edges": []}
+    assert engine.unseeded(off, {}, now) == {}
+
+    # Trois jours enregistrés : 0→4, 0→3, 0→5 (retours à zéro la nuit).
+    day = 86400
+    t0 = (now - timedelta(days=3)).timestamp()
+    rows = [(t0 + i * day + h * 3600, v) for i, vals in enumerate(((0, 2, 4), (0, 1, 3), (0, 5, 5)))
+            for h, v in zip((0, 6, 12), vals)]
+    history = {"a.a": [(t, engine.StateInfo(str(v), {}, t)) for t, v in rows]}
+
+    def make_context(when, get_state, state, current):
+        local = datetime.fromtimestamp(when, timezone.utc)
+        return engine.EvalContext(now=when, local_now=local, get_state=get_state, state=state, current_value=current)
+
+    memory = {}
+    asyncio.run(engine.simulate(graph, history, t0 - 1, now.timestamp(), [now.timestamp()], make_context, memory))
+    assert memory["t"]["total"] == 12
+
+
+def test_noise_gate():
+    def gate(x, **config):
+        return single("noise_gate", {"x": x, "threshold": 5}, config)[0]["result"]
+
+    assert gate(100) == 100
+    assert gate(0.7) == 0 and gate(5) == 0 and gate(5.1) == 5.1
+    assert gate(-3) == 0 and gate(-80) == -80
+    assert gate(-80, absolute=False) == 0
+    assert gate(0.1, below=1) == 1
+
+
 def test_logic_and_text():
     graph = {
         "nodes": [
