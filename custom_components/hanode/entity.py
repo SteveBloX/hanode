@@ -6,6 +6,8 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN
@@ -33,6 +35,22 @@ def short_text(value: Any) -> str | None:
     return None if text is None else text[:255]
 
 
+def link_device(entity: Entity, hass: HomeAssistant, device_id: str | None) -> None:
+    """Rattache l'entité à un appareil existant (ou la détache).
+
+    Avant son ajout, l'appareil est posé sur l'entité ; une fois ajoutée, on met
+    à jour le registre, qui prévient l'entité.
+    """
+    if device_id and dr.async_get(hass).async_get(device_id) is None:
+        device_id = None
+    if entity.hass is None or not entity.entity_id:
+        entity.device_entry = dr.async_get(hass).async_get(device_id) if device_id else None
+        return
+    registry = er.async_get(hass)
+    if (entry := registry.async_get(entity.entity_id)) and entry.device_id != device_id:
+        registry.async_update_entity(entity.entity_id, device_id=device_id)
+
+
 class HANodeEntity(Entity):
     _attr_should_poll = False
     _attr_has_entity_name = False
@@ -46,6 +64,7 @@ class HANodeEntity(Entity):
         options = flow["options"]
         self._attr_name = flow["name"]
         self._attr_icon = options.get("icon") or None
+        link_device(self, self.runtime.hass, options.get("device_id"))
         self.apply_platform_options(options)
 
     def apply_platform_options(self, options: dict) -> None:

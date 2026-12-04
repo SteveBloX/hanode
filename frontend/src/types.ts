@@ -87,6 +87,8 @@ export interface FlowOptions {
   device_class?: string | null;
   state_class?: string | null;
   icon?: string | null;
+  /** Appareil Home Assistant auquel rattacher l'entité. */
+  device_id?: string | null;
   precision?: number | null;
   update_interval?: number | null;
   min?: number | null;

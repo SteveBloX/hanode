@@ -107,6 +107,10 @@ Case **Visible dans Home Assistant** : décochée, l'entité est *masquée* dans
 
 Un capteur « économisé aujourd'hui » repart de zéro chaque nuit. L'Intégrale ne convient pas (elle multiplie par le temps). Branchez-le à **Cumul des hausses** : le nœud additionne chaque hausse, et quand la valeur retombe, il compte ce qu'elle vaut depuis le retour à zéro. Le total continue donc de grimper d'un jour à l'autre. À la création du nœud, il rejoue l'historique enregistré du capteur (31 jours au maximum, et pas plus que ce que conserve Home Assistant : 10 jours par défaut) pour ne pas repartir de zéro. Décochez « Reprendre l'historique » pour commencer à 0. Une baisse isolée du capteur (valeur à 0 puis retour) serait comptée deux fois, comme pour un compteur `total_increasing` de Home Assistant.
 
+### Rattacher une entité à un appareil
+
+Dans les réglages d'une entité, **Appareil** rattache l'entité (et ses sous-entités) à un appareil existant de Home Assistant, par exemple votre onduleur : elle apparaît sur la page de cet appareil. Choisir « Aucun » la détache. Un identifiant d'entité déjà créé ne change pas ; une entité créée directement rattachée prend le nom de l'appareil en préfixe.
+
 ### Intégrale et historique
 
 À la création d'une intégrale, le cumul est reconstitué depuis le début de la période en cours (la journée si la remise à zéro est « Jamais ») à partir de l'historique de Home Assistant. L'option « Reprendre l'historique à la création » permet de partir de zéro.

@@ -1,4 +1,5 @@
 import { kindMeta } from "../lib";
+import { DeviceSelect } from "./DeviceSelect";
 import { UnitSelect } from "./UnitSelect";
 import type { AutomationMode, Flow, FlowOptions, Info } from "../types";
 import { Button, Dialog, Field, Input, NumberInput, Select, Textarea } from "../ui";
@@ -50,6 +51,11 @@ export function Settings({
       {!automation && (
         <Field label="Icône" help="Nom Material Design, ex. mdi:flash">
           <Input value={options.icon ?? ""} placeholder="mdi:…" onChange={(event) => set({ icon: event.target.value })} />
+        </Field>
+      )}
+      {!automation && (
+        <Field label="Appareil" help="Affiche l'entité, et ses sous-entités, sur la page de cet appareil dans Home Assistant.">
+          <DeviceSelect value={options.device_id} onChange={(device) => set({ device_id: device || null })} />
         </Field>
       )}
       {classes && (

@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 
 from .engine.values import tidy, to_bool, to_number
-from .entity import short_text
+from .entity import link_device, short_text
 from .runtime import FlowRuntime, child_unique_id
 
 
@@ -30,6 +30,8 @@ class SubEntity(Entity):
 
     def _configure(self) -> None:
         self._attr_name = f"{self.runtime.flow['name']} – {self.spec['name']}"
+        # Une sous-entité est sur l'appareil de son entité.
+        link_device(self, self.runtime.hass, self.runtime.flow["options"].get("device_id"))
         self.configure_platform()
 
     def configure_platform(self) -> None:

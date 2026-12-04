@@ -140,6 +140,16 @@ class FlowRuntime:
             self._seed(starts)
 
     @callback
+    def relink_device(self) -> None:
+        """Rattache l'entité et ses sous-entités à l'appareil choisi, s'il existe maintenant."""
+        from .entity import link_device
+
+        device_id = self.flow["options"].get("device_id")
+        for entity in [self.entity, *self.children.values()]:
+            if entity is not None:
+                link_device(entity, self.hass, device_id)
+
+    @callback
     def sync_children(self) -> None:
         """Crée, met à jour ou retire les sous-entités selon le graphe."""
         if self.manager is None:

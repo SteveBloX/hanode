@@ -10,9 +10,10 @@ import uuid
 
 import voluptuous as vol
 
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
@@ -59,6 +60,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional("device_class"): OPTIONAL_TEXT,
         vol.Optional("state_class"): OPTIONAL_TEXT,
         vol.Optional("icon"): OPTIONAL_TEXT,
+        vol.Optional("device_id"): OPTIONAL_TEXT,
         vol.Optional("precision"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=10))),
         vol.Optional("update_interval"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=1, max=3600))),
         vol.Optional("min"): vol.Any(None, vol.Coerce(float)),
@@ -150,6 +152,13 @@ class FlowManager:
         self._unsubs.append(
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._periodic_save)
         )
+        # L'appareil d'une autre intégration peut apparaître après nos entités.
+        self._unsubs.append(
+            self.hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, self._device_registry_updated)
+        )
+        self._unsubs.append(
+            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._relink_devices)
+        )
 
     @callback
     def start_automations(self) -> None:
@@ -173,6 +182,20 @@ class FlowManager:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+
+    @callback
+    def _device_registry_updated(self, event: Any) -> None:
+        if event.data.get("action") != "create":
+            return
+        for runtime in self.runtimes.values():
+            if runtime.flow["options"].get("device_id") == event.data.get("device_id"):
+                runtime.relink_device()
+
+    @callback
+    def _relink_devices(self, _event: Any = None) -> None:
+        for runtime in self.runtimes.values():
+            if runtime.flow["options"].get("device_id"):
+                runtime.relink_device()
 
     async def _periodic_save(self, _event: Any) -> None:
         if any(runtime.dirty for runtime in [*self.runtimes.values(), *self.automations.values()]):
@@ -205,6 +228,7 @@ class FlowManager:
         # Les sous-entités de cette plateforme peuvent maintenant être créées.
         for runtime in self.runtimes.values():
             runtime.sync_children()
+        self._relink_devices()
 
     def make_child(self, runtime: FlowRuntime, spec: dict) -> Any:
         cls = self._child_classes.get(spec["kind"])
@@ -253,6 +277,8 @@ class FlowManager:
         flow = FLOW_SCHEMA(data)
         engine.validate(flow["graph"], flow["platform"])
         check_options(flow["platform"], flow["options"])
+        if (device_id := flow["options"].get("device_id")) and dr.async_get(self.hass).async_get(device_id) is None:
+            raise engine.GraphError("Appareil introuvable")
 
         flow_id = flow.get("id")
         runtime = self.runtimes.get(flow_id) if flow_id else None
