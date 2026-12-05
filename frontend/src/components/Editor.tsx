@@ -87,8 +87,8 @@ const toGraph = (nodes: HNode[], edges: Edge[]): Graph => ({
   })),
 });
 
-export const snapshot = (flow: Pick<Flow, "name" | "options" | "graph" | "mode">) =>
-  JSON.stringify([flow.name, flow.options, flow.graph, flow.mode ?? null]);
+export const snapshot = (flow: Pick<Flow, "name" | "options" | "graph" | "mode" | "folder">) =>
+  JSON.stringify([flow.name, flow.options, flow.graph, flow.mode ?? null, flow.folder || null]);
 
 function commonUnit(states: Record<string, PastState> | undefined) {
   const units = new Set(Object.values(states ?? {}).map((s) => s.unit));
@@ -122,6 +122,8 @@ function sourceType(defs: Record<string, NodeDef>, nodes: HNode[], nodeId: strin
 
 export interface EditorProps {
   info: Info;
+  /** Catégories déjà utilisées dans la liste. */
+  folders: string[];
   shared: Shared;
   /** Augmente à chaque enregistrement des réglages communs. */
   sharedVersion: number;
@@ -871,7 +873,7 @@ function EditorInner(props: EditorProps) {
         }}
       />
       <Journal open={journal} onClose={() => setJournal(false)} automationId={flow.id} name={flow.name} />
-      <Settings open={settings} onClose={() => setSettings(false)} flow={flow} info={info} onChange={(patch) => onChange({ ...flow, graph: root, ...patch })} />
+      <Settings open={settings} onClose={() => setSettings(false)} flow={flow} info={info} folders={props.folders} onChange={(patch) => onChange({ ...flow, graph: root, ...patch })} />
       <Dialog
         open={confirm !== null}
         onOpenChange={(open) => !open && setConfirm(null)}

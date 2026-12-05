@@ -19,6 +19,8 @@ export function UnitSelect({
 }) {
   const current = value ?? "";
   const [custom, setCustom] = useState(current !== "" && !UNITS.includes(current));
+  // Le champ libre ne prend le focus que si on vient de choisir « Personnalisée ».
+  const [picked, setPicked] = useState(false);
   return (
     <div className="flex flex-col gap-1.5">
       <Select
@@ -26,6 +28,7 @@ export function UnitSelect({
         value={custom ? CUSTOM : current}
         onChange={(next) => {
           setCustom(next === CUSTOM);
+          setPicked(next === CUSTOM);
           if (next !== CUSTOM) onChange(next);
         }}
         options={[
@@ -36,7 +39,7 @@ export function UnitSelect({
       />
       {custom && (
         <Input
-          autoFocus
+          autoFocus={picked}
           className={cn(compact && "nodrag h-7 px-2 text-xs")}
           placeholder="Unité personnalisée"
           value={current}

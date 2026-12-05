@@ -80,11 +80,15 @@ GRAPH_SCHEMA = {
     vol.Required("edges"): [EDGE_SCHEMA],
 }
 
+# Catégorie de rangement dans la liste de l'éditeur.
+FOLDER = vol.Any(None, vol.All(str, vol.Strip, vol.Length(max=60)))
+
 AUTOMATION_SCHEMA = vol.Schema(
     {
         vol.Optional("id"): vol.Any(None, str),
         vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=100)),
         vol.Optional("mode", default="single"): vol.In(MODES),
+        vol.Optional("folder"): FOLDER,
         vol.Required("graph"): GRAPH_SCHEMA,
     },
     extra=vol.REMOVE_EXTRA,
@@ -96,6 +100,7 @@ FLOW_SCHEMA = vol.Schema(
         vol.Required("name"): vol.All(str, vol.Strip, vol.Length(min=1, max=100)),
         vol.Required("platform"): vol.In(engine.PLATFORMS),
         vol.Optional("options", default=dict): OPTIONS_SCHEMA,
+        vol.Optional("folder"): FOLDER,
         vol.Required("graph"): GRAPH_SCHEMA,
     },
     extra=vol.REMOVE_EXTRA,

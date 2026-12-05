@@ -85,7 +85,7 @@ function useStateText() {
   };
 }
 
-function Picker({
+export function Picker({
   trigger,
   placeholder,
   items,
@@ -177,7 +177,7 @@ function useEntityList() {
   };
 }
 
-const triggerClass = "nodrag h-auto min-h-9 w-full justify-between px-2 py-1 font-normal";
+export const triggerClass = "nodrag h-auto min-h-9 w-full justify-between px-2 py-1 font-normal";
 
 export function EntityPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const entity = useHass((hass) => hass.states[value]);

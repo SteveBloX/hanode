@@ -1,4 +1,4 @@
-import { Bot, Box, CornerDownRight, EyeOff, Menu, Plus, Search, Workflow } from "lucide-react";
+import { Bot, Box, ChevronDown, CornerDownRight, EyeOff, Menu, Plus, Search, Workflow } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Editor, snapshot } from "./components/Editor";
 import { useEntityDrag } from "./entityDrag";
@@ -195,6 +195,14 @@ function FlowList({
 }) {
   const [query, setQuery] = useState("");
   const drag = useEntityDrag();
+  // Catégories repliées, gardées d'une visite à l'autre.
+  const [folded, setFolded] = useState<string[]>(() => JSON.parse(localStorage.getItem("hanode.folded") ?? "[]"));
+  const toggleFold = (key: string) =>
+    setFolded((all) => {
+      const next = all.includes(key) ? all.filter((k) => k !== key) : [...all, key];
+      localStorage.setItem("hanode.folded", JSON.stringify(next));
+      return next;
+    });
   const states = useHass((hass) => hass.states);
   const filtered = drafts
     .filter((d) => tabOf(d.flow) === tab)
@@ -227,6 +235,79 @@ function FlowList({
     );
   };
 
+
+  const automationRow = (draft: Draft) =>
+    row(
+      draft,
+      AUTOMATION_META.icon,
+      draft.flow.enabled === false ? (
+        <Badge>désactivée</Badge>
+      ) : (
+        draft.flow.last_triggered && (
+          <span className="max-w-28 truncate text-xs text-muted-foreground">{ago(draft.flow.last_triggered)}</span>
+        )
+      ),
+    );
+
+  const entityRow = (draft: Draft) => {
+    const state = draft.flow.entity_id ? states[draft.flow.entity_id] : undefined;
+    return (
+      <div key={draft.key}>
+        {row(
+          draft,
+          PLATFORMS[draft.flow.platform as Platform].icon,
+          draft.flow.platform !== "button" && (
+            <span className="max-w-28 truncate text-xs text-muted-foreground">
+              {state ? shortState(state.state, state.attributes.unit_of_measurement) : ""}
+            </span>
+          ),
+        )}
+        {/* Sous-entités : listées sous leur entité, glissables comme elle. */}
+        {(draft.flow.sub_entities ?? [])
+          .filter((sub) => sub.entity_id)
+          .map((sub) => {
+            const substate = states[sub.entity_id!];
+            return (
+              <button
+                key={sub.key}
+                type="button"
+                title={sub.entity_id!}
+                onPointerDown={(event) => drag.start(sub.entity_id!, `${draft.flow.name} › ${sub.name}`, event)}
+                onClick={() => !drag.wasDragged() && onSelect(draft.key)}
+                className="ml-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-md border-l py-1 pl-3 pr-2 text-left text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <CornerDownRight className="size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{sub.name}</span>
+                {!sub.expose && <EyeOff className="size-3 shrink-0" aria-label="Masquée dans Home Assistant" />}
+                <span className="max-w-20 truncate text-xs">
+                  {substate ? shortState(substate.state, substate.attributes.unit_of_measurement) : ""}
+                </span>
+              </button>
+            );
+          })}
+      </div>
+    );
+  };
+
+  // Catégories choisies par l'utilisateur ; à défaut, regroupement par type d'entité.
+  const byFolder = filtered.some((d) => d.flow.folder);
+  const groups: { key: string; label: string | null; items: Draft[] }[] = byFolder
+    ? [...new Set(filtered.map((d) => d.flow.folder || ""))]
+        .sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))
+        .map((folder) => ({
+          key: `${tab}:${folder}`,
+          label: folder || "Sans catégorie",
+          items: filtered.filter((d) => (d.flow.folder || "") === folder),
+        }))
+    : tab === "automations"
+      ? [{ key: "all", label: null, items: filtered }]
+      : (Object.keys(PLATFORMS) as Platform[])
+          .map((platform) => ({
+            key: `${tab}:type:${platform}`,
+            label: PLATFORMS[platform].label,
+            items: filtered.filter((d) => d.flow.platform === platform),
+          }))
+          .filter((g) => g.items.length);
   return (
     <nav className={cn("flex w-72 shrink-0 flex-col border-r bg-card", className)}>
       {drag.ghost && (
@@ -256,71 +337,26 @@ function FlowList({
         <Input className="h-8 pl-8 text-xs" placeholder="Filtrer…" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
       <div className="flex-1 overflow-y-auto px-2 pb-2">
-        {tab === "automations" ? (
-          filtered.map((draft) =>
-            row(
-              draft,
-              AUTOMATION_META.icon,
-              draft.flow.enabled === false ? (
-                <Badge>désactivée</Badge>
-              ) : (
-                draft.flow.last_triggered && (
-                  <span className="max-w-28 truncate text-xs text-muted-foreground">{ago(draft.flow.last_triggered)}</span>
-                )
-              ),
-            ),
-          )
-        ) : (
-          (Object.keys(PLATFORMS) as Platform[]).map((platform) => {
-            const items = filtered.filter((d) => d.flow.platform === platform);
-            if (!items.length) return null;
-            const { label, icon } = PLATFORMS[platform];
-            return (
-              <div key={platform} className="mb-3">
-                <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
-                {items.map((draft) => {
-                  const state = draft.flow.entity_id ? states[draft.flow.entity_id] : undefined;
-                  return (
-                    <div key={draft.key}>
-                      {row(
-                        draft,
-                        icon,
-                        platform !== "button" && (
-                          <span className="max-w-28 truncate text-xs text-muted-foreground">
-                            {state ? shortState(state.state, state.attributes.unit_of_measurement) : ""}
-                          </span>
-                        ),
-                      )}
-                      {/* Sous-entités : listées sous leur entité, glissables comme elle. */}
-                      {(draft.flow.sub_entities ?? [])
-                        .filter((sub) => sub.entity_id)
-                        .map((sub) => {
-                          const substate = states[sub.entity_id!];
-                          return (
-                            <button
-                              key={sub.key}
-                              type="button"
-                              title={sub.entity_id!}
-                              onPointerDown={(event) => drag.start(sub.entity_id!, `${draft.flow.name} › ${sub.name}`, event)}
-                              onClick={() => !drag.wasDragged() && onSelect(draft.key)}
-                              className="ml-4 flex w-[calc(100%-1rem)] items-center gap-2 rounded-md border-l py-1 pl-3 pr-2 text-left text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
-                            >
-                              <CornerDownRight className="size-3.5 shrink-0" />
-                              <span className="min-w-0 flex-1 truncate">{sub.name}</span>
-                              {!sub.expose && <EyeOff className="size-3 shrink-0" aria-label="Masquée dans Home Assistant" />}
-                              <span className="max-w-20 truncate text-xs">
-                                {substate ? shortState(substate.state, substate.attributes.unit_of_measurement) : ""}
-                              </span>
-                            </button>
-                          );
-                        })}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })
-        )}
+        {groups.map((group) => {
+          const closed = group.label !== null && folded.includes(group.key);
+          return (
+            <div key={group.key} className="mb-3">
+              {group.label !== null && (
+                <button
+                  type="button"
+                  aria-expanded={!closed}
+                  onClick={() => toggleFold(group.key)}
+                  className="flex w-full items-center gap-1 px-2 pb-1 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+                >
+                  <ChevronDown className={cn("size-3.5 transition-transform", closed && "-rotate-90")} />
+                  <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                  <span className="font-normal normal-case">{group.items.length}</span>
+                </button>
+              )}
+              {!closed && group.items.map((draft) => (tab === "automations" ? automationRow(draft) : entityRow(draft)))}
+            </div>
+          );
+        })}
         {!filtered.length && (
           <p className="px-2 py-4 text-center text-xs text-muted-foreground">
             {tab === "automations" ? "Aucune automatisation pour l'instant." : "Aucune entité pour l'instant."}
@@ -442,8 +478,8 @@ export function App({ narrow, onMenu }: { narrow: boolean; onMenu: () => void })
     try {
       const saved = await callWS<Flow>(
         automation
-          ? { type: "hanode/automations/save", automation: { id: id ?? null, name, mode, graph } }
-          : { type: "hanode/flows/save", flow: { id: id ?? null, name, platform, options: cleaned, graph } },
+          ? { type: "hanode/automations/save", automation: { id: id ?? null, name, mode, graph, folder: draft.flow.folder || null } }
+          : { type: "hanode/flows/save", flow: { id: id ?? null, name, platform, options: cleaned, graph, folder: draft.flow.folder || null } },
       );
       // La clé reste la même pour ne pas réinitialiser l'éditeur.
       setDrafts((all) =>
@@ -558,6 +594,7 @@ export function App({ narrow, onMenu }: { narrow: boolean; onMenu: () => void })
           <Editor
             key={`${current.key}-${revision}`}
             info={info}
+            folders={[...new Set(drafts.map((d) => d.flow.folder).filter((f): f is string => !!f))].sort()}
             shared={shared}
             sharedVersion={sharedVersion}
             onShared={setShared}

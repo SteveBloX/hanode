@@ -114,6 +114,8 @@ export interface SubEntity {
 export interface Flow {
   id?: string;
   name: string;
+  /** Catégorie choisie pour ranger la liste. */
+  folder?: string | null;
   platform: FlowKind;
   options: FlowOptions;
   graph: Graph;

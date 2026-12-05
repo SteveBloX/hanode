@@ -1,5 +1,5 @@
 import { kindMeta } from "../lib";
-import { DeviceSelect } from "./DeviceSelect";
+import { DeviceSelect, FolderSelect } from "./DeviceSelect";
 import { UnitSelect } from "./UnitSelect";
 import type { AutomationMode, Flow, FlowOptions, Info } from "../types";
 import { Button, Dialog, Field, Input, NumberInput, Select, Textarea } from "../ui";
@@ -16,12 +16,15 @@ export function Settings({
   onClose,
   flow,
   info,
+  folders,
   onChange,
 }: {
   open: boolean;
   onClose: () => void;
   flow: Flow;
   info: Info;
+  /** Catégories déjà utilisées, pour les proposer. */
+  folders: string[];
   onChange: (patch: Partial<Flow>) => void;
 }) {
   const { platform, options } = flow;
@@ -42,6 +45,9 @@ export function Settings({
     >
       <Field label="Nom">
         <Input value={flow.name} onChange={(event) => onChange({ name: event.target.value })} />
+      </Field>
+      <Field label="Catégorie" help="Range la liste à gauche. Tapez un nom pour en créer une.">
+        <FolderSelect value={flow.folder} folders={folders} onChange={(folder) => onChange({ folder: folder || null })} />
       </Field>
       {automation && (
         <Field label="Si elle se déclenche pendant qu'elle s'exécute" help={mode.help}>
