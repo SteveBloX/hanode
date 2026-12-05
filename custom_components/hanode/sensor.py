@@ -9,7 +9,7 @@ from homeassistant.util import dt as dt_util
 
 from .engine.values import tidy, to_number
 from .entity import HANodeEntity, setup_platform, short_text
-from .subentity import SubSensor
+from .subentity import SubSensor, refresh_precision, rounded
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
@@ -24,9 +24,13 @@ class HANodeSensor(HANodeEntity, SensorEntity):
         self._attr_state_class = SensorStateClass(state_class) if state_class else None
         self._attr_native_unit_of_measurement = options.get("unit_of_measurement") or None
         self._attr_suggested_display_precision = options.get("precision")
+        refresh_precision(self)
 
     def apply_value(self, value: Any) -> None:
         self._attr_native_value = self._convert(value)
+
+    def write_key(self, value: Any) -> Any:
+        return rounded(self._convert(value), self.runtime.flow["options"].get("precision"))
 
     def _convert(self, value: Any) -> Any:
         if value is None:

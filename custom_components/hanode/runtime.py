@@ -89,6 +89,9 @@ class FlowRuntime:
         self.manager: Any = None
         self.children: dict[str, Any] = {}
         self.specs: list[dict] = _specs(flow)
+        # Plan d'exécution gardé jusqu'à la prochaine modification du graphe.
+        self._plan: engine.Plan | None = None
+        self._refs: set[str] | None = None
         self.started = asyncio.Event()
         self.dirty = False
         self._template_entities: set[str] = set()
@@ -98,6 +101,11 @@ class FlowRuntime:
         self._evaluations: deque[float] = deque(maxlen=MAX_EVALUATIONS)
         self._commands: deque[float] = deque(maxlen=MAX_COMMANDS)
         self._tasks: set[asyncio.Task] = set()
+
+    def plan(self) -> engine.Plan:
+        if self._plan is None:
+            self._plan = engine.Plan(self.flow["graph"])
+        return self._plan
 
     def memory(self) -> dict:
         return {"nodes": engine.persistent_state(self.node_state), "value": self.last_value}
@@ -127,6 +135,8 @@ class FlowRuntime:
     def update(self, flow: dict) -> None:
         self.flow = flow
         self.specs = _specs(flow)
+        self._plan = None
+        self._refs = None
         self.errors = {}
         self.action_error = None
         self._template_entities = set()
@@ -202,7 +212,9 @@ class FlowRuntime:
 
     @callback
     def _subscribe(self, force: bool = False) -> None:
-        wanted = engine.referenced_entities(self.flow["graph"]) | self._template_entities
+        if self._refs is None:
+            self._refs = engine.referenced_entities(self.flow["graph"])
+        wanted = self._refs | self._template_entities
         # Ne jamais se suivre soi-même : ce serait une boucle.
         if self.entity is not None:
             wanted.discard(self.entity.entity_id)
@@ -259,7 +271,7 @@ class FlowRuntime:
             self.last_value,
             seen_entities=self._template_entities,
         )
-        outputs, self.errors = engine.evaluate(graph, ctx)
+        outputs, self.errors = self.plan().evaluate(ctx)
         result = engine.result_of(graph, outputs)
         self.dirty = True
         self._publish_children(outputs)
@@ -322,7 +334,7 @@ class FlowRuntime:
                 self.last_value,
                 command_value=value,
             )
-            return engine.evaluate(graph, ctx)[0]
+            return self.plan().evaluate(ctx)[0]
 
         async def call_service(domain: str, service: str, data: dict, targets: list[str]) -> None:
             await self.hass.services.async_call(

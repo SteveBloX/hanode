@@ -844,6 +844,10 @@ def test_sub_entities():
              "edges": [e("c", "s", "in", "value"), e("c", "t", "value", "value")]}
     engine.validate(graph, "sensor", strict=False)
     found = engine.sub_entities(graph)
+    assert [x["precision"] for x in found] == [None, None]
+    graph["nodes"][2]["config"]["precision"] = 2.4
+    assert engine.sub_entities(graph)[1]["precision"] == 2
+    graph["nodes"][2]["config"].pop("precision")
     assert [(x["key"], x["name"], x["kind"], x["unit"], x["expose"]) for x in found] == [
         ("s/se", "Batterie > 80 %", "binary_sensor", None, True), ("t", "Sous-entité", "sensor", "W", False)]
     outputs, errors, _ = run(graph)

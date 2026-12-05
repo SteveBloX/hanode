@@ -91,6 +91,8 @@ export interface FlowOptions {
   device_id?: string | null;
   precision?: number | null;
   update_interval?: number | null;
+  /** Délai minimum entre deux écritures de l'état (carte SD). */
+  write_interval?: number | null;
   min?: number | null;
   max?: number | null;
   step?: number | null;

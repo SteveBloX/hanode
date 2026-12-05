@@ -39,6 +39,7 @@ from .graph import (
     validate,
 )
 from .nodes_trigger import TRIGGER_TYPES
+from .graph import Plan
 from .simulate import simulate
 
 
@@ -55,6 +56,7 @@ __all__ = [
     "COMMANDABLE",
     "NODES",
     "PLATFORMS",
+    "Plan",
     "EvalContext",
     "GraphError",
     "StateInfo",

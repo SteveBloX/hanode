@@ -128,6 +128,14 @@ export function Settings({
           <NumberInput value={options.update_interval} placeholder="10" onChange={(v) => set({ update_interval: v })} />
         </Field>
       )}
+      {!automation && (
+        <Field
+          label="Écrire l'état au plus toutes les (s)"
+          help="Ménage la carte SD : vide, l'état s'écrit à chaque changement visible. Une variation plus petite que les décimales affichées n'est jamais écrite. S'applique aussi aux sous-entités."
+        >
+          <NumberInput value={options.write_interval} placeholder="0" onChange={(v) => set({ write_interval: v })} />
+        </Field>
+      )}
       <Button className="mt-auto" onClick={onClose}>
         Fermer
       </Button>

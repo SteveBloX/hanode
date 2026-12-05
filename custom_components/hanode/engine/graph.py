@@ -9,7 +9,7 @@ from typing import Any, Awaitable, Callable
 
 from .base import AUTOMATION, COMMANDABLE, NODES, PLATFORMS, EvalContext, NodeError, NodeRun
 from .nodes_time import HISTORY_DAYS, period_start
-from .values import parse_literal
+from .values import parse_literal, to_number
 
 MAX_NODES = 300
 MAX_FLAT = 600
@@ -410,6 +410,11 @@ def unseeded(graph: dict, state: dict, now) -> dict[str, Any]:
     return found
 
 
+def _precision(value: Any) -> int | None:
+    number = to_number(value)
+    return None if number is None else int(min(max(round(number), 0), 10))
+
+
 def sub_entities(graph: dict) -> list[dict]:
     """Sous-entités déclarées par les nœuds « Sortie d'entité secondaire » (sous-blocs compris)."""
     found = []
@@ -430,6 +435,7 @@ def sub_entities(graph: dict) -> list[dict]:
                     "name": str(config["name"] or "").strip() or "Sous-entité",
                     "kind": config["kind"] if config["kind"] in ("sensor", "binary_sensor") else "sensor",
                     "unit": str(config["unit"] or "").strip() or None,
+                    "precision": _precision(config.get("precision")),
                     "expose": bool(config["expose"]),
                 }
             )

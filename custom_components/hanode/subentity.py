@@ -11,11 +11,18 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import Entity
 
 from .engine.values import tidy, to_bool, to_number
-from .entity import link_device, short_text
+from .entity import WriteFilter, link_device, short_text
 from .runtime import FlowRuntime, child_unique_id
 
 
-class SubEntity(Entity):
+def rounded(value: Any, precision: Any) -> Any:
+    """La valeur telle qu'elle s'affiche : arrondie aux décimales choisies."""
+    if precision is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    return round(value, int(precision))
+
+
+class SubEntity(WriteFilter, Entity):
     _attr_should_poll = False
     _attr_has_entity_name = False
 
@@ -45,6 +52,7 @@ class SubEntity(Entity):
         """Nom, unité et visibilité ont pu changer."""
         self.spec = spec
         self._configure()
+        self.reset_writes()
         if self.hass is None or not self.entity_id:
             return
         registry = er.async_get(self.hass)
@@ -60,8 +68,19 @@ class SubEntity(Entity):
                 registry.async_update_entity(self.entity_id, **changes)
         self.async_write_ha_state()
 
+    def write_interval(self) -> float:
+        return float(to_number(self.runtime.flow["options"].get("write_interval")) or 0.0)
+
+    def republish(self, value: Any, available: bool, attributes: Any) -> None:
+        self.publish(value, available)
+
+    async def async_will_remove_from_hass(self) -> None:
+        self.cancel_flush()
+
     @callback
     def publish(self, value: Any, available: bool) -> None:
+        if not self.should_write(value, available, None):
+            return
         self._attr_available = available
         try:
             self.apply_value(value)
@@ -71,9 +90,23 @@ class SubEntity(Entity):
             self.async_write_ha_state()
 
 
+def refresh_precision(entity: SensorEntity) -> None:
+    """Applique tout de suite un nouveau nombre de décimales (sinon au prochain démarrage)."""
+    if entity.hass is not None and entity.registry_entry is not None and hasattr(entity, "_update_suggested_precision"):
+        entity._update_suggested_precision()  # noqa: SLF001 - pas d'API publique pour ça
+
+
 class SubSensor(SubEntity, SensorEntity):
+    def write_key(self, value: Any) -> Any:
+        if value is None:
+            return None
+        number = to_number(value) if self.spec["unit"] else value
+        return rounded(number, self.spec.get("precision"))
+
     def configure_platform(self) -> None:
         self._attr_native_unit_of_measurement = self.spec["unit"]
+        self._attr_suggested_display_precision = self.spec.get("precision")
+        refresh_precision(self)
 
     def apply_value(self, value: Any) -> None:
         if value is None:

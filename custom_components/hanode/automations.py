@@ -33,6 +33,8 @@ class AutomationRuntime:
     def __init__(self, hass: HomeAssistant, automation: dict, memory: dict | None) -> None:
         self.hass = hass
         self.automation = automation
+        self._plan: engine.Plan | None = None
+        self._refs: set[str] | None = None
         memory = memory or {}
         self.node_state: dict = copy.deepcopy(memory.get("nodes", {}))
         self.last_triggered: float | None = memory.get("last_triggered")
@@ -59,6 +61,11 @@ class AutomationRuntime:
     @property
     def busy(self) -> bool:
         return any(not task.done() for task in self._tasks)
+
+    def plan(self) -> engine.Plan:
+        if self._plan is None:
+            self._plan = engine.Plan(self.automation["graph"])
+        return self._plan
 
     def memory(self) -> dict:
         return {"nodes": engine.persistent_state(self.node_state), "last_triggered": self.last_triggered}
@@ -92,6 +99,8 @@ class AutomationRuntime:
     @callback
     def update(self, automation: dict, started: bool) -> None:
         self.automation = automation
+        self._plan: engine.Plan | None = None
+        self._refs: set[str] | None = None
         self.errors = {}
         if started:
             self.start()
@@ -120,7 +129,9 @@ class AutomationRuntime:
 
     @callback
     def _subscribe(self) -> None:
-        wanted = engine.watched_entities(self.automation["graph"]) | self._template_entities
+        if self._refs is None:
+            self._refs = engine.watched_entities(self.automation["graph"])
+        wanted = self._refs | self._template_entities
         if wanted == self._tracked:
             return
         if self._unsub_state:
@@ -142,7 +153,7 @@ class AutomationRuntime:
         ctx = build_context(
             self.hass, {"options": {}}, self.node_state, None, seen_entities=self._template_entities
         )
-        outputs, self.errors = engine.evaluate(graph, ctx)
+        outputs, self.errors = self.plan().evaluate(ctx)
         self.dirty = True
         events, self._events = self._events, []
         fired = self._tracker.update(ctx, outputs, events)
@@ -218,7 +229,7 @@ class AutomationRuntime:
             ctx = build_context(
                 self.hass, {"options": {}}, copy.deepcopy(self.node_state), None
             )
-            return engine.evaluate(graph, ctx)[0]
+            return self.plan().evaluate(ctx)[0]
 
         async def call_service(domain: str, service: str, data: dict, targets: list[str]) -> None:
             await self.hass.services.async_call(

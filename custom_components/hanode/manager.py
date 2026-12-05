@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -62,6 +63,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional("icon"): OPTIONAL_TEXT,
         vol.Optional("device_id"): OPTIONAL_TEXT,
         vol.Optional("precision"): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=10))),
+        vol.Optional("write_interval"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=86400))),
         vol.Optional("update_interval"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=1, max=3600))),
         vol.Optional("min"): vol.Any(None, vol.Coerce(float)),
         vol.Optional("max"): vol.Any(None, vol.Coerce(float)),
@@ -128,6 +130,7 @@ class FlowManager:
         self._adders: dict[str, Callable] = {}
         self._factories: dict[str, Callable] = {}
         self._child_classes: dict[str, Callable] = {}
+        self._saved_state: str | None = None
         self._unsubs: list[Callable] = []
 
     async def async_load(self) -> None:
@@ -209,6 +212,11 @@ class FlowManager:
         for automation_id, automation in self.automations.items():
             data[automation_id] = automation.memory()
             automation.dirty = False
+        # Rien de nouveau depuis la dernière fois : pas d'écriture sur le disque.
+        snapshot = json.dumps(data, sort_keys=True, default=str)
+        if snapshot == self._saved_state:
+            return
+        self._saved_state = snapshot
         await self._state_store.async_save(data)
 
     async def _async_save_flows(self) -> None:

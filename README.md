@@ -121,6 +121,10 @@ Dans une automatisation, **Historique** rejoue la période choisie et liste les 
 - **Valeur à une heure** mémorise la valeur à une heure précise chaque jour ; à 00:00, c'est la valeur de la veille en fin de journée (gain d'hier…). À la création, elle la retrouve dans l'historique.
 - **Tempo EDF** accepte aussi la couleur de demain (entrée « Couleur demain ») et indique « Demain rouge / blanc / bleu ».
 
+### Ménager la carte SD
+
+Une entité n'écrit son état que si ce qui s'affiche change : avec « Décimales affichées » à 1, une puissance qui passe de 1200,31 à 1200,34 W n'est pas réécrite (pas de nouvelle ligne dans l'historique de Home Assistant). Le réglage **Écrire l'état au plus toutes les (s)** espace en plus les écritures : seule la dernière valeur de l'intervalle est écrite. Les sous-entités suivent les mêmes règles (leurs propres décimales, l'intervalle de l'entité parente). Le calcul, lui, reste précis.
+
 ### Intégrale et historique
 
 À la création d'une intégrale, le cumul est reconstitué depuis le début de la période en cours (la journée si la remise à zéro est « Jamais ») à partir de l'historique de Home Assistant. L'option « Reprendre l'historique à la création » permet de partir de zéro.
