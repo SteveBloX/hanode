@@ -2,6 +2,7 @@ import { Bot, Box, ChevronDown, CornerDownRight, EyeOff, Menu, Plus, Search, Wor
 import { useEffect, useRef, useState } from "react";
 import { Editor, snapshot } from "./components/Editor";
 import { useEntityDrag } from "./entityDrag";
+import { MdiIcon } from "./components/IconPicker";
 import { AUTOMATION_META, ago, callWS, cn, errorText, kindMeta, PLATFORMS, shortState, uid, useHass } from "./lib";
 import type { Flow, Graph, Info, JournalEntry, Platform, Shared } from "./types";
 import { Badge, Button, Dialog, Field, Input, TooltipProvider } from "./ui";
@@ -222,7 +223,12 @@ function FlowList({
           draft.key === selected && "bg-accent font-medium",
         )}
       >
-        <Icon className="size-4 shrink-0 text-muted-foreground" />
+        {/* L'icône choisie dans les réglages, sinon celle du type d'entité. */}
+        {draft.flow.options?.icon ? (
+          <MdiIcon icon={draft.flow.options.icon} className="size-4 text-muted-foreground" />
+        ) : (
+          <Icon className="size-4 shrink-0 text-muted-foreground" />
+        )}
         <span className="min-w-0 flex-1 truncate">{draft.flow.name}</span>
         {!draft.flow.id ? (
           <Badge>brouillon</Badge>
