@@ -78,7 +78,10 @@ export function Chart({
   unit,
   label,
   formatTime,
+  markers = [],
 }: {
+  /** Instants à signaler par un trait (déclenchements simulés). */
+  markers?: number[];
   points: Point[];
   index: number;
   onSeek: (index: number) => void;
@@ -221,6 +224,14 @@ export function Chart({
             </g>
           ))}
           <line x1={MARGIN.left} x2={width - MARGIN.right} y1={bottom} y2={bottom} stroke="hsl(var(--muted-foreground) / 0.5)" />
+          {markers
+            .filter((t) => t >= start && t <= end)
+            .map((t, i) => (
+              <g key={`${t}-${i}`}>
+                <line x1={x(t)} x2={x(t)} y1={MARGIN.top} y2={bottom} stroke="#f59e0b" strokeDasharray="3 3" />
+                <path d={`M${x(t) - 4},${MARGIN.top - 1}h8l-4,6z`} fill="#f59e0b" />
+              </g>
+            ))}
 
           {numeric ? (
             <>

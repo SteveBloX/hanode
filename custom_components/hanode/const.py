@@ -1,7 +1,7 @@
 """Constantes de HANode."""
 
 DOMAIN = "hanode"
-VERSION = "0.12.1"
+VERSION = "0.13.0"
 
 PANEL_URL = "hanode"
 STATIC_URL = "/hanode_static"

@@ -111,6 +111,16 @@ Un capteur « économisé aujourd'hui » repart de zéro chaque nuit. L'Intégra
 
 Dans les réglages d'une entité, **Appareil** rattache l'entité (et ses sous-entités) à un appareil existant de Home Assistant, par exemple votre onduleur : elle apparaît sur la page de cet appareil. Choisir « Aucun » la détache. Un identifiant d'entité déjà créé ne change pas ; une entité créée directement rattachée prend le nom de l'appareil en préfixe.
 
+### Simuler une automatisation
+
+Dans une automatisation, **Historique** rejoue la période choisie et liste les déclenchements qui auraient eu lieu, avec les actions qu'ils auraient lancées (repères orange sur la courbe ; un clic sur un déclenchement s'y place). Rien n'est exécuté. Les attentes ne font pas avancer le temps du rejeu.
+
+### Durée minimale, valeur à une heure
+
+- **Durée minimale** suit une condition mais garde chaque état un temps minimum (par ex. 5 min allumé, 5 min éteint) : utile pour protéger un relais des allumages à répétition.
+- **Valeur à une heure** mémorise la valeur à une heure précise chaque jour ; à 00:00, c'est la valeur de la veille en fin de journée (gain d'hier…). À la création, elle la retrouve dans l'historique.
+- **Tempo EDF** accepte aussi la couleur de demain (entrée « Couleur demain ») et indique « Demain rouge / blanc / bleu ».
+
 ### Intégrale et historique
 
 À la création d'une intégrale, le cumul est reconstitué depuis le début de la période en cours (la journée si la remise à zéro est « Jamais ») à partir de l'historique de Home Assistant. L'option « Reprendre l'historique à la création » permet de partir de zéro.

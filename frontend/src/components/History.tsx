@@ -162,8 +162,11 @@ export const formatTime = (time: number) =>
 export function HistoryBar({
   timeline,
   series,
+  labelOf,
 }: {
   timeline: Timeline;
+  /** Nom affiché d'un nœud (déclencheurs). */
+  labelOf?: (nodeId: string) => string;
   /** Ce que trace la courbe : le résultat, ou le nœud sélectionné. */
   series: {
     label: string;
@@ -242,7 +245,50 @@ export function HistoryBar({
       {timeline.error ? (
         <p className="text-xs text-destructive">{timeline.error}</p>
       ) : (
-        <Chart points={points} index={index} onSeek={timeline.seek} unit={unit} label={series.label} formatTime={formatTime} />
+        <Chart
+          points={points}
+          index={index}
+          onSeek={timeline.seek}
+          unit={unit}
+          label={series.label}
+          formatTime={formatTime}
+          markers={(data?.fired ?? []).map((run) => run.t)}
+        />
+      )}
+
+      {data?.fired && (
+        <div className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">
+            {data.fired.length
+              ? `${data.fired.length} déclenchement${data.fired.length > 1 ? "s" : ""} simulé${data.fired.length > 1 ? "s" : ""} (rien n'a été exécuté)`
+              : "Aucun déclenchement sur cette période"}
+          </span>
+          {data.fired.length > 0 && (
+            <div className="flex max-h-24 flex-col gap-0.5 overflow-y-auto">
+              {data.fired.map((run, i) => {
+                const calls = run.actions.filter((a): a is Extract<typeof a, { service: string }> => "service" in a);
+                return (
+                  <button
+                    key={`${run.t}-${i}`}
+                    type="button"
+                    onClick={() => timeline.goTo(run.t)}
+                    title={run.trace.join("\n")}
+                    className="flex items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-xs hover:bg-accent"
+                  >
+                    <span className="size-2 shrink-0 rounded-full bg-amber-500" />
+                    <span className="shrink-0 font-mono">{formatTime(run.t)}</span>
+                    <span className="shrink-0 font-medium">{labelOf?.(run.trigger) ?? run.trigger}</span>
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {calls.length
+                        ? calls.map((a) => `${a.service}${a.targets.length ? ` → ${a.targets.join(", ")}` : ""}`).join(" · ")
+                        : run.trace[run.trace.length - 1] ?? "aucune action"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       {frame && Object.keys(frame.states).length > 0 && (

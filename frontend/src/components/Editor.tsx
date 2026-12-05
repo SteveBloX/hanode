@@ -848,7 +848,16 @@ function EditorInner(props: EditorProps) {
             )}
           </div>
         </div>
-        {timeline.active && <HistoryBar timeline={timeline} series={series} />}
+        {timeline.active && (
+          <HistoryBar
+            timeline={timeline}
+            series={series}
+            labelOf={(id) => {
+              const node = getAt(root, [])?.nodes.find((n) => n.id === id);
+              return (node && (node.config.note || defs[node.type]?.label)) || id;
+            }}
+          />
+        )}
       </div>
 
       <NodeSearch

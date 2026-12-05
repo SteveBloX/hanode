@@ -72,5 +72,5 @@ export function mergeHistory(old: HistoryData, patch: HistoryData | null, graph:
   const warnings = [...old.warnings, ...(patch?.warnings ?? [])].filter((warning) =>
     warning.startsWith("Les templates") ? template : [...entities].some((id) => warning.endsWith(` ${id}`)),
   );
-  return { ...old, frames, warnings: [...new Set(warnings)] };
+  return { ...old, frames, warnings: [...new Set(warnings)], fired: patch ? (patch.fired ?? old.fired) : old.fired };
 }

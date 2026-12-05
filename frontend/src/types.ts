@@ -145,6 +145,13 @@ export interface HistoryFrame {
   ranges: Record<string, [number, number, number]>;
 }
 
+export interface SimulatedRun {
+  t: number;
+  trigger: string;
+  actions: ({ service: string; targets: string[]; data: Record<string, unknown> } | { wait: number })[];
+  trace: string[];
+}
+
 export interface PastState {
   state: string;
   unit: string | null;
@@ -157,6 +164,8 @@ export interface HistoryData {
   warnings: string[];
   /** Nœuds effectivement calculés par cette réponse. */
   nodes: string[];
+  /** Automatisations : déclenchements simulés et ce qu'ils auraient fait. */
+  fired?: SimulatedRun[] | null;
 }
 
 export interface Preview {

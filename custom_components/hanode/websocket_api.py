@@ -390,9 +390,11 @@ async def _replay(hass, connection, msg) -> None:
         start = msg["start"]
         if not 0 < end - start <= MAX_HISTORY_SPAN:
             raise engine.GraphError("Période invalide (31 jours maximum)")
-        if "only" in msg:
+        automation = bool(engine.trigger_nodes(graph))
+        # Une automatisation est toujours rejouée en entier : ses déclenchements en dépendent.
+        if "only" in msg and not automation:
             graph = engine.subgraph(graph, set(msg["only"]))
-        entity_ids = sorted(engine.referenced_entities(graph))
+        entity_ids = sorted(engine.watched_entities(graph))
         history = await _load_history(hass, entity_ids, start, end)
 
         step = (end - start) / (HISTORY_FRAMES - 1)
@@ -414,7 +416,8 @@ async def _replay(hass, connection, msg) -> None:
             ctx.get_state = get_state
             return ctx
 
-        frames = await engine.simulate(graph, history, start, end, frame_times, make_context)
+        fired: list[dict] | None = [] if automation else None
+        frames = await engine.simulate(graph, history, start, end, frame_times, make_context, fired=fired)
     except (engine.GraphError, KeyError, TypeError, ValueError) as err:
         _send_error(connection, msg, err)
         return
@@ -431,6 +434,8 @@ async def _replay(hass, connection, msg) -> None:
                 "frames": frames,
                 "warnings": warnings,
                 "nodes": [node["id"] for node in graph["nodes"]],
+                # Déclenchements simulés d'une automatisation, avec les actions qu'ils auraient lancées.
+                "fired": fired,
             }
         ),
     )

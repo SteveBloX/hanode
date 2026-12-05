@@ -8,7 +8,8 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .base import EvalContext, StateInfo
-from .graph import Plan, referenced_entities, result_of
+from .automation import TriggerTracker, trigger_nodes
+from .graph import GraphError, Plan, referenced_entities, result_of, run_from
 
 # Résolution maximale : au plus ~20 000 évaluations par rejeu.
 MAX_STEPS = 20000
@@ -37,6 +38,7 @@ async def simulate(
     frame_times: Iterable[float],
     make_context: MakeContext,
     memory: dict | None = None,
+    fired: list[dict] | None = None,
 ) -> list[dict]:
     """Retourne une image (valeurs des nœuds et des entités) à chaque instant demandé.
 
@@ -57,6 +59,9 @@ async def simulate(
         return history[entity_id][index - 1][1] if index else None
 
     memory = {} if memory is None else memory
+    # Automatisation : les déclencheurs sont suivis et leurs actions notées, sans être lancées.
+    tracker = TriggerTracker(graph) if fired is not None and trigger_nodes(graph) else None
+    previous_now: float | None = None
     current: Any = None
     frames: list[dict] = []
     now = start
@@ -68,6 +73,16 @@ async def simulate(
         ctx = make_context(now, lambda entity_id: state_at(entity_id, now), memory, current)
         outputs, errors = plan.evaluate(ctx)
         result = result_of(graph, outputs)
+        if tracker is not None:
+            events = sorted(
+                (when, entity_id, info)
+                for entity_id, rows in history.items()
+                for when, info in rows
+                if previous_now is not None and previous_now < when <= now
+            )
+            for node_id in tracker.update(ctx, outputs, [(e, info) for _, e, info in events]):
+                fired.append(await _dry_run(graph, node_id, outputs, now))
+            previous_now = now
         if result and result["has_value"] and result.get("value") is not None:
             current = result["value"]
 
@@ -99,7 +114,7 @@ async def simulate(
             return frames
 
         # Prochain instant utile : changement d'état, réveil demandé ou image.
-        candidates = [t for t in (ctx.wake,) if t is not None]
+        candidates = [t for t in (ctx.wake, tracker.wake if tracker else None) if t is not None]
         index = bisect_right(changes, now)
         if index < len(changes):
             candidates.append(changes[index])
@@ -116,3 +131,22 @@ async def simulate(
         steps += 1
         if steps % YIELD_EVERY == 0:
             await asyncio.sleep(0)
+
+
+async def _dry_run(graph: dict, node_id: str, outputs: dict, now: float) -> dict:
+    """Ce qu'aurait fait un déclencheur : les actions sont notées, jamais appelées."""
+    actions: list[dict] = []
+    trace: list[str] = []
+
+    async def call_service(domain: str, service: str, data: dict, targets: list[str]) -> None:
+        actions.append({"service": f"{domain}.{service}", "targets": targets, "data": data})
+
+    async def sleep(seconds: float) -> None:
+        # Le rejeu n'attend pas : les actions suivantes voient les mêmes valeurs.
+        actions.append({"wait": seconds})
+
+    try:
+        await run_from(graph, [node_id], lambda: outputs, call_service, sleep, trace.append)
+    except GraphError as err:
+        trace.append(str(err))
+    return {"t": now, "trigger": node_id, "actions": actions, "trace": trace}

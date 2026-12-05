@@ -872,3 +872,57 @@ def test_running_total_reset_threshold_is_adjustable():
     assert totals(10, (0, 1.2, 0.6))[-1] == 1.2
     assert totals(100, (0, 1.2, 0.6))[-1] == pytest.approx(1.8)
     assert totals(60, (0, 1.2, 0.6))[-1] == pytest.approx(1.8)
+
+
+def test_min_duration_blocks_fast_switching():
+    graph = {"nodes": [n("s", "entity", entity_id="a.a"), n("m", "min_duration", min_on=300, min_off=60)],
+             "edges": [e("s", "m", "signal", "value")]}
+    state = {}
+
+    def out(value, seconds):
+        return run(graph, {"a.a": value}, state, seconds)[0]["m"]
+
+    assert out("off", 0)["result"] is False
+    assert out("on", 10)["result"] is True          # rien n'était verrouillé
+    assert out("off", 100) == {"result": True, "remaining": 210}  # 300 s minimum à vrai
+    assert out("off", 310)["result"] is False
+    assert out("on", 330)["result"] is False        # 60 s minimum à faux
+    assert out("on", 371)["result"] is True
+
+
+def test_value_at_keeps_the_value_at_a_given_time():
+    graph = {"nodes": [n("s", "entity", entity_id="a.a"), n("v", "value_at", time="00:00")],
+             "edges": [e("s", "v", "x", "value")]}
+    state = {}
+    # START est le 14/03 à 12:00 UTC : minuit est 12 h plus tard.
+    assert run(graph, {"a.a": 1.2}, state, 0)[0]["v"]["value"] is None
+    run(graph, {"a.a": 1.5}, state, 11 * 3600)
+    after = run(graph, {"a.a": 0}, state, 12 * 3600 + 5)[0]["v"]
+    assert after["value"] == 1.5 and after["age"] == 0.0
+
+
+def test_tempo_tomorrow():
+    graph = {"nodes": [n("c", "text_constant", value="Bleu"), n("d", "text_constant", value="Rouge"), n("t", "tempo")],
+             "edges": [e("c", "t", "color", "value"), e("d", "t", "tomorrow", "value")]}
+    out = run(graph)[0]["t"]
+    assert (out["tomorrow_color"], out["tomorrow_red"], out["tomorrow_blue"]) == ("Rouge", True, False)
+
+
+def test_simulation_lists_what_triggers_would_do():
+    graph = {
+        "nodes": [n("s", "entity", entity_id="a.a"), n("cmp", "compare", operator="gt", b=10),
+                  n("w", "when_true", duration=60),
+                  n("act", "call_service", service="switch.turn_on", target=["switch.x"])],
+        "edges": [e("s", "cmp", "a", "value"), e("cmp", "w", "condition"), e("w", "act", "exec", "exec")],
+    }
+    start = START.timestamp()
+    history = {"a.a": [(start, engine.StateInfo("5", {}, start)), (start + 100, engine.StateInfo("20", {}, start + 100))]}
+
+    def make_context(now, get_state, state, current):
+        return engine.EvalContext(now=now, local_now=datetime.fromtimestamp(now, timezone.utc),
+                                  get_state=get_state, state=state, current_value=current)
+
+    fired = []
+    asyncio.run(engine.simulate(graph, history, start, start + 600, [start + 600], make_context, fired=fired))
+    assert len(fired) == 1 and fired[0]["t"] == pytest.approx(start + 160, abs=1)
+    assert fired[0]["actions"][0]["service"] == "switch.turn_on"

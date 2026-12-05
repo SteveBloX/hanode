@@ -5,6 +5,7 @@ from . import (  # noqa: F401 - enregistrement
     nodes_io,
     nodes_logic,
     nodes_math,
+    nodes_memory,
     nodes_note,
     nodes_sub,
     nodes_schedule,

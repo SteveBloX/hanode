@@ -62,6 +62,8 @@ import {
   SquareFunction,
   StickyNote,
   Blocks,
+  CalendarCheck,
+  TimerReset,
   Share2,
   LogIn,
   ArrowRightFromLine,
@@ -171,6 +173,8 @@ const ICONS: Record<string, LucideIcon> = {
   sub_input: LogIn,
   sub_output: ArrowRightFromLine,
   sub_entity: Share2,
+  min_duration: TimerReset,
+  value_at: CalendarCheck,
 };
 
 /** Repli pour un nœud ajouté côté Python sans icône dédiée. */

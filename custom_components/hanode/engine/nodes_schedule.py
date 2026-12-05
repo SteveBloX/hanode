@@ -90,7 +90,7 @@ def _read_color(value) -> tuple[str | None, bool | None]:
     "schedule",
     "Tempo EDF",
     "Couleur du jour, heures creuses et prix en cours à partir de la couleur Tempo.",
-    inputs=[port("color", "Couleur actuelle", "text")],
+    inputs=[port("color", "Couleur actuelle", "text"), port("tomorrow", "Couleur demain", "text", optional=True)],
     outputs=[
         port("price", "Prix en cours", "number"),
         port("price_hc", "Prix HC du jour", "number"),
@@ -101,6 +101,10 @@ def _read_color(value) -> tuple[str | None, bool | None]:
         port("is_blue", "Jour bleu", "bool"),
         port("is_white", "Jour blanc", "bool"),
         port("is_red", "Jour rouge", "bool"),
+        port("tomorrow_color", "Couleur demain", "text"),
+        port("tomorrow_blue", "Demain bleu", "bool"),
+        port("tomorrow_white", "Demain blanc", "bool"),
+        port("tomorrow_red", "Demain rouge", "bool"),
     ],
     params=[
         param("offpeak_start", "Début des heures creuses", "time", "22:00", shared="tempo"),
@@ -115,6 +119,7 @@ def _read_color(value) -> tuple[str | None, bool | None]:
 )
 def _tempo(ctx, run):
     color, offpeak = _read_color(run.inputs.get("color"))
+    tomorrow = _read_color(run.inputs.get("tomorrow"))[0]
     if offpeak is None:
         now = ctx.local_now
         offpeak = _within(
@@ -133,4 +138,6 @@ def _tempo(ctx, run):
         "offpeak": offpeak,
         "period": f"{'HC' if offpeak else 'HP'} {name}" if name else None,
         **{f"is_{key}": None if color is None else color == key for key in COLORS},
+        "tomorrow_color": COLORS.get(tomorrow),
+        **{f"tomorrow_{key}": None if tomorrow is None else tomorrow == key for key in COLORS},
     }

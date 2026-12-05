@@ -395,13 +395,16 @@ def unseeded(graph: dict, state: dict, now) -> dict[str, Any]:
     """Nœuds à cumul encore sans mémoire à reprendre de l'historique : {nœud: début}."""
     found = {}
     for node in flatten(graph).get("nodes") or []:
-        if node["type"] not in ("integral", "running_total") or node["id"] in state:
+        if node["type"] not in ("integral", "running_total", "value_at") or node["id"] in state:
             continue
         config = _config(node)
         if not config["history"]:
             continue
         if node["type"] == "integral":
             found[node["id"]] = period_start(config["reset"], now)
+        elif node["type"] == "value_at":
+            # Deux jours suffisent pour franchir l'heure choisie au moins une fois.
+            found[node["id"]] = now - timedelta(days=2)
         else:
             found[node["id"]] = now - timedelta(days=HISTORY_DAYS)
     return found
