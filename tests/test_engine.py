@@ -181,6 +181,29 @@ def test_running_total_sums_daily_resets():
     assert total(2.5, 20) == 7.5
 
 
+def test_running_total_ignores_partial_drops():
+    graph = {
+        "nodes": [n("s", "entity", entity_id="a.a"), n("t", "running_total")],
+        "edges": [e("s", "t", "x", "value")],
+    }
+    state = {}
+
+    def total(value, seconds):
+        return run(graph, {"a.a": value}, state, seconds)[0]["t"]["total"]
+
+    assert total(0, 0) == 0 and total(1.2, 1) == 1.2
+    # Somme de deux compteurs qui repartent à zéro l'un après l'autre : rien n'est ajouté.
+    assert total(0.6, 2) == 1.2
+    assert total(0, 3) == 1.2
+    # Montée à 1,5 (comptée), puis descente lissée vers zéro : rien de plus.
+    for i, v in enumerate((1.5, 0.9, 0.5, 0.25, 0.1, 0.02, 0)):
+        total(v, 10 + i)
+    assert total(0, 20) == pytest.approx(2.7)
+    # Retour à zéro manqué (redémarrage) : la nouvelle valeur, faible, compte.
+    assert total(3, 30) == pytest.approx(5.7)
+    assert total(0.2, 31) == pytest.approx(5.9)
+
+
 def test_running_total_replays_history():
     graph = {
         "nodes": [n("s", "entity", entity_id="a.a"), n("t", "running_total")],
@@ -835,3 +858,17 @@ def test_sub_entity_identity_follows_the_node():
     moved = {"nodes": [sub("s", "x", [n("a", "sub_entity", uid="u1")], [])], "edges": []}
     assert [(x["key"], x["node"]) for x in engine.sub_entities(moved)] == [("u1", "s/a")]
     assert [x["key"] for x in engine.sub_entities({"nodes": [n("a", "sub_entity")], "edges": []})] == ["a"]
+
+
+def test_running_total_reset_threshold_is_adjustable():
+    def totals(percent, values):
+        graph = {"nodes": [n("s", "entity", entity_id="a.a"), n("t", "running_total", reset_percent=percent)],
+                 "edges": [e("s", "t", "x", "value")]}
+        state = {}
+        return [run(graph, {"a.a": v}, state, i)[0]["t"]["total"] for i, v in enumerate(values)]
+
+    # 1,2 → 0,6 : au seuil de 10 %, rien ; à 100 %, la baisse est une remise à zéro.
+    # La première valeur sert de repère : on part de 0.
+    assert totals(10, (0, 1.2, 0.6))[-1] == 1.2
+    assert totals(100, (0, 1.2, 0.6))[-1] == pytest.approx(1.8)
+    assert totals(60, (0, 1.2, 0.6))[-1] == pytest.approx(1.8)
