@@ -1,5 +1,6 @@
 import { kindMeta } from "../lib";
 import { DeviceSelect, FolderSelect } from "./DeviceSelect";
+import { IconPicker } from "./IconPicker";
 import { UnitSelect } from "./UnitSelect";
 import type { AutomationMode, Flow, FlowOptions, Info } from "../types";
 import { Button, Dialog, Field, Input, NumberInput, Select, Textarea } from "../ui";
@@ -55,8 +56,8 @@ export function Settings({
         </Field>
       )}
       {!automation && (
-        <Field label="Icône" help="Nom Material Design, ex. mdi:flash">
-          <Input value={options.icon ?? ""} placeholder="mdi:…" onChange={(event) => set({ icon: event.target.value })} />
+        <Field label="Icône">
+          <IconPicker value={options.icon} onChange={(icon) => set({ icon })} />
         </Field>
       )}
       {!automation && (
